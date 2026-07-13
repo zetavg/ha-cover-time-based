@@ -90,6 +90,23 @@ class TravelCalculator:
         self._position_confirmed = False
         self.travel_direction = TravelStatus.STOPPED
 
+    def stop_at(self, position: int) -> None:
+        """Stop traveling, freezing at an explicitly given position.
+
+        Like stop(), but takes the frozen position directly instead of
+        computing it from current_position() — for correcting the frozen
+        value after the fact once more information becomes available (e.g.
+        a caller that measures how long a stop command actually took to be
+        confirmed can push the frozen position past _calculate_position()'s
+        clamp at the target, which never extrapolates beyond it on its own).
+        Clamped to [position_closed, position_open].
+        """
+        position = max(self.position_closed, min(self.position_open, position))
+        self._last_known_position = position
+        self._travel_to_position = position
+        self._position_confirmed = False
+        self.travel_direction = TravelStatus.STOPPED
+
     def start_travel(self, _travel_to_position: int, delay: float = 0.0) -> None:
         """Start traveling to position.
 

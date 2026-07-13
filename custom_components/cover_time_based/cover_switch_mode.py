@@ -27,6 +27,10 @@ class SwitchModeCover(SwitchCoverTimeBased):
         """
         return False
 
+    def _relay_confirms_asynchronously(self) -> bool:
+        """Reflect the wait_for_confirmation option (see const.py)."""
+        return self._wait_for_confirmation
+
     async def _handle_external_state_change(self, entity_id, old_val, new_val):
         """Handle external state change in switch (latching) mode.
 

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from abc import abstractmethod
 from asyncio import sleep
 from datetime import timedelta
@@ -1572,12 +1573,61 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
                 self._delay_task = self.hass.async_create_task(
                     self._delayed_stop(self._endpoint_runon_time)
                 )
+            elif self._relay_confirms_asynchronously() and not self._moving_tilt:
+                await self._stop_and_correct_overshoot(current_travel)
             else:
                 await self._async_handle_command(SERVICE_STOP_COVER)
             self._last_command = None
             self._moving_tilt_motor = False
             self._moving_tilt = False
             await self._async_persist_position()
+
+    async def _stop_and_correct_overshoot(self, target: int) -> None:
+        """Send the stop command and correct the frozen position for
+        however long it actually took to be confirmed.
+
+        auto_stop_if_necessary freezes travel_calc at the calculated target
+        the instant the travel timer decides to stop — but
+        TravelCalculator._calculate_position() clamps at that target once
+        reached and never extrapolates past it, no matter how much later the
+        freeze actually happens. So when the stop confirmation itself takes a
+        while (_relay_confirms_asynchronously), the motor keeps running for
+        that long and the extra distance is otherwise silently lost. Measure
+        the actual confirmation delay here and push the frozen position past
+        the target by that amount, in the direction we were traveling,
+        clamped to the physical 0-100 range.
+
+        If a new movement starts while this stop is still being confirmed,
+        travel_calc's direction will no longer read STOPPED by the time we
+        get here — the correction is then stale (a newer move has already
+        taken over tracking), so it's skipped rather than stomping on it.
+        """
+        closing = self._last_command == SERVICE_CLOSE_COVER
+        travel_time = self._require_travel_time(closing)
+
+        started_at = time.time()
+        await self._async_handle_command(SERVICE_STOP_COVER)
+        elapsed = time.time() - started_at
+
+        if (
+            elapsed <= 0
+            or target is None
+            or travel_time <= 0
+            or self.travel_calc.travel_direction != TravelStatus.STOPPED
+        ):
+            return
+
+        sign = -1 if closing else 1
+        overshoot = (elapsed / travel_time) * 100
+        corrected = round(target + sign * overshoot)
+        self.travel_calc.stop_at(corrected)
+        self._log(
+            "_stop_and_correct_overshoot :: stop confirmed after %fs,"
+            " correcting position from %d to %d",
+            elapsed,
+            target,
+            corrected,
+        )
 
     def _motor_stops_itself(self) -> bool:
         """Return True if the device halts at the target without a stop command.
@@ -1605,6 +1655,21 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         for the whole travel, so reaching an endpoint must still de-energize it.
         """
         return True
+
+    def _relay_confirms_asynchronously(self) -> bool:
+        """Return True if the stop command may take a while to be confirmed.
+
+        Relay-driven covers (the default) assume turn_off completes near
+        instantly, so the position frozen the moment the travel timer
+        decides to stop is accurate enough. A relay that confirms state
+        asynchronously over an unreliable transport (e.g. a SwitchBot Bot
+        over BLE) can keep the motor running for however long that
+        confirmation takes, so auto_stop_if_necessary measures the actual
+        delay and corrects the frozen position for it — see
+        _stop_and_correct_overshoot. Switch mode overrides this to reflect
+        its wait_for_confirmation option.
+        """
+        return False
 
     def _at_endpoint(self, position) -> bool:
         """Return True at a travel endpoint (0/100) where endpoint handling
