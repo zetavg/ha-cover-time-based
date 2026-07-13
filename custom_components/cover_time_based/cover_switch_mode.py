@@ -215,9 +215,17 @@ class SwitchModeCover(SwitchCoverTimeBased):
             {"entity_id": first_entity_id},
             self._wait_for_confirmation,
         )
+        # The second relay is a defensive cleanup for a relay that should
+        # already be off; it never drives the motor, so its confirmation has
+        # no bearing on when the cover actually stopped. Waiting for it too
+        # would inflate auto_stop_if_necessary's measured stop-confirmation
+        # delay (see _stop_and_correct_overshoot) by this unrelated call's
+        # duration, overcorrecting the tracked position past where the cover
+        # really is -- so this call is always fire-and-forget, regardless of
+        # wait_for_confirmation.
         await self.hass.services.async_call(
             "homeassistant",
             "turn_off",
             {"entity_id": second_entity_id},
-            self._wait_for_confirmation,
+            False,
         )

@@ -168,14 +168,20 @@ class TestSwitchModeSendStop:
 
 class TestSwitchModeSendStopOrdering:
     """_send_stop turns off whichever relay is actually driving the motor
-    FIRST, so the cover stops immediately.
+    FIRST, so the cover stops immediately, and never waits for the second
+    (inactive) relay's confirmation.
 
     Order never matters for turning a relay OFF (the up/down interlock in
     _send_open/_send_close only protects against turning one ON while the
     other is still on) — but turning off the already-off relay first
     needlessly delays the active relay's turn_off, which under
     wait_for_confirmation means waiting out a full (irrelevant) confirmation
-    before the command that actually stops the motor is even sent.
+    before the command that actually stops the motor is even sent. And even
+    turned off second, waiting for ITS confirmation would inflate
+    auto_stop_if_necessary's measured stop-confirmation delay by an unrelated
+    duration that has no bearing on when the cover actually stopped — see
+    _stop_and_correct_overshoot in cover_base.py — so it is always
+    fire-and-forget, regardless of wait_for_confirmation.
     """
 
     @pytest.mark.asyncio
@@ -215,20 +221,24 @@ class TestSwitchModeSendStopOrdering:
         ]
 
     @pytest.mark.asyncio
-    async def test_open_active_still_blocks_open_first_when_confirming(self):
+    async def test_open_active_blocks_first_close_never_blocks_second(self):
         """The reordering applies under wait_for_confirmation too — this is
-        exactly the scenario that made the bug severe: a redundant confirmed
-        turn_off on the inactive relay was delaying the real stop by a full
-        BLE confirmation round-trip."""
+        exactly the scenario that made the ordering bug severe: a redundant
+        confirmed turn_off on the inactive relay was delaying the real stop
+        by a full BLE confirmation round-trip. The now-second (inactive)
+        relay never blocks, regardless of wait_for_confirmation — its
+        confirmation has no bearing on when the cover actually stopped, and
+        waiting for it would inflate the measured stop-confirmation delay
+        (see _stop_and_correct_overshoot)."""
         cover = _make_switch_cover(wait_for_confirmation=True)
         _set_switch_states(cover, {"switch.open": "on", "switch.close": "off"})
 
         await cover._send_stop()
 
-        assert _blocking_flags(cover.hass.services.async_call) == [True, True]
+        assert _blocking_flags(cover.hass.services.async_call) == [True, False]
         assert _calls(cover.hass.services.async_call) == [
             _ha("turn_off", "switch.open", blocking=True),
-            _ha("turn_off", "switch.close", blocking=True),
+            _ha("turn_off", "switch.close", blocking=False),
         ]
 
 
@@ -292,7 +302,9 @@ class TestSwitchModeBlockingCallsDefaultOff:
 
 
 class TestSwitchModeBlockingCallsEnabled:
-    """wait_for_confirmation=True blocks every relay call until confirmed."""
+    """wait_for_confirmation=True blocks the relay call(s) that actually
+    drive the motor until confirmed. _send_stop's second (inactive) relay
+    is the one exception — see TestSwitchModeSendStopOrdering."""
 
     @pytest.mark.asyncio
     async def test_send_open_calls_are_blocking(self):
@@ -309,11 +321,15 @@ class TestSwitchModeBlockingCallsEnabled:
         assert _blocking_flags(cover.hass.services.async_call) == [True, True]
 
     @pytest.mark.asyncio
-    async def test_send_stop_calls_are_blocking(self):
+    async def test_send_stop_first_call_blocks_second_never_blocks(self):
+        """Neither switch is on here, so the default (close-first) order
+        applies — close is "first" and blocks; open is "second" and never
+        blocks, regardless of wait_for_confirmation (see
+        TestSwitchModeSendStopOrdering for the case where open is active)."""
         cover = _make_switch_cover(wait_for_confirmation=True)
         await cover._send_stop()
 
-        assert _blocking_flags(cover.hass.services.async_call) == [True, True]
+        assert _blocking_flags(cover.hass.services.async_call) == [True, False]
 
     @pytest.mark.asyncio
     async def test_interlock_off_call_is_blocking(self):

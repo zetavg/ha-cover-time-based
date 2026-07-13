@@ -1174,13 +1174,17 @@ class TestSwitchModeWaitForConfirmation:
 
     @pytest.mark.asyncio
     async def test_enabled_blocks_stop(self, make_cover):
+        """Neither switch is on here, so the default (close-first) order
+        applies: close is the "active" (first) relay and blocks. open, as
+        the second/inactive relay, never blocks regardless of
+        wait_for_confirmation — see cover_switch_mode.py's _send_stop."""
         cover = make_cover(control_mode=CONTROL_MODE_SWITCH, wait_for_confirmation=True)
         with patch.object(cover, "async_write_ha_state"):
             await cover._async_handle_command(SERVICE_STOP_COVER)
 
         assert _calls(cover.hass.services.async_call) == [
             _ha("turn_off", "switch.close", blocking=True),
-            _ha("turn_off", "switch.open", blocking=True),
+            _ha("turn_off", "switch.open", blocking=False),
         ]
 
     @pytest.mark.asyncio
