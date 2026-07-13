@@ -65,6 +65,9 @@ export const EN = {
   "send_endpoint_stop.label": "Send stop signal at endpoints",
   "send_endpoint_stop.helper":
     "When your cover reaches fully open or closed, send the stop pulse. Keep this on for controllers that keep running until they receive a stop (the cover otherwise gets stuck and physical buttons stop responding). Turn it off if your motor stops itself at its limits and an extra stop makes it move to a preset/favourite position.",
+  "wait_for_confirmation.label": "Wait for confirmation",
+  "wait_for_confirmation.helper":
+    "When off (default), the open/close relay commands are fire-and-forget — fine for wired or Zigbee relays, whose commands complete in milliseconds. Turn this on for relays that confirm state asynchronously over a slow or unreliable connection (e.g. a SwitchBot Bot over Bluetooth), so travel timing starts only once the relay actually confirms it switched — otherwise the timer can start before the motor has actually moved.",
   "more_info": "More info",
   "timing.attribute_header": "Attribute",
   "timing.travel_attribute_header": "Travel Attribute",
@@ -190,6 +193,9 @@ export const TRANSLATIONS = {
     "send_endpoint_stop.label": "Enviar sinal de paragem nos extremos",
     "send_endpoint_stop.helper":
       "Quando a cobertura chega totalmente aberta ou fechada, envia o pulso de paragem. Mantenha ativo para controladores que continuam a funcionar até receberem uma paragem (caso contrário a cobertura fica presa e os botões físicos deixam de responder). Desative se o seu motor para sozinho nos limites e um pulso de paragem adicional o faz mover para uma posição predefinida/favorita.",
+    "wait_for_confirmation.label": "Aguardar confirmação",
+    "wait_for_confirmation.helper":
+      "Quando desativado (padrão), os comandos do relé de abrir/fechar são enviados sem aguardar confirmação — adequado para relés com fio ou Zigbee, cujos comandos são concluídos em milissegundos. Ative esta opção para relés que confirmam o estado de forma assíncrona através de uma ligação lenta ou pouco fiável (por exemplo, um SwitchBot Bot via Bluetooth), para que a contagem do tempo de percurso só comece quando o relé confirmar realmente a mudança de estado — caso contrário, o temporizador pode começar antes de o motor se ter movido de facto.",
     "more_info": "Mais informação",
     "timing.attribute_header": "Atributo",
     "timing.travel_attribute_header": "Atributo",
@@ -312,6 +318,9 @@ export const TRANSLATIONS = {
     "send_endpoint_stop.label": "Wysyłaj sygnał zatrzymania na krańcach",
     "send_endpoint_stop.helper":
       "Gdy roleta osiągnie pełne otwarcie lub zamknięcie, wyślij impuls zatrzymania. Pozostaw włączone dla sterowników, które działają, dopóki nie otrzymają zatrzymania (w przeciwnym razie roleta blokuje się, a fizyczne przyciski przestają reagować). Wyłącz, jeśli silnik sam zatrzymuje się na krańcach, a dodatkowe zatrzymanie powoduje przejście do zaprogramowanej/ulubionej pozycji.",
+    "wait_for_confirmation.label": "Czekaj na potwierdzenie",
+    "wait_for_confirmation.helper":
+      "Gdy wyłączone (domyślnie), polecenia przekaźnika otwórz/zamknij są wysyłane bez oczekiwania na potwierdzenie — odpowiednie dla przekaźników przewodowych lub Zigbee, których polecenia kończą się w ciągu milisekund. Włącz tę opcję dla przekaźników, które potwierdzają stan asynchronicznie przez wolne lub niestabilne połączenie (np. SwitchBot Bot przez Bluetooth), aby odliczanie czasu przejazdu rozpoczynało się dopiero, gdy przekaźnik faktycznie potwierdzi przełączenie — w przeciwnym razie licznik czasu może się rozpocząć, zanim silnik faktycznie się poruszył.",
     "more_info": "Więcej informacji",
     "timing.attribute_header": "Atrybut",
     "timing.travel_attribute_header": "Atrybut",

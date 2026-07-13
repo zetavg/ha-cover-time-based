@@ -40,6 +40,7 @@ from .cover import (
     CONF_TRAVEL_STARTUP_DELAY,
     CONF_TRAVEL_TIME_CLOSE,
     CONF_TRAVEL_TIME_OPEN,
+    CONF_WAIT_FOR_CONFIRMATION,
     CONTROL_MODE_PULSE,
     CONTROL_MODE_SWITCH,
     CONTROL_MODE_TOGGLE,
@@ -55,6 +56,7 @@ from .cover import (
     DEFAULT_RELAY_REPORTS_OFF,
     DEFAULT_REPORTS_COMMAND_NOT_ENDPOINT,
     DEFAULT_SEND_ENDPOINT_STOP,
+    DEFAULT_WAIT_FOR_CONFIRMATION,
 )
 from .const import DOMAIN
 from .helpers import resolve_entity_or_none
@@ -91,6 +93,7 @@ _FIELD_MAP = {
     "tilt_stop_switch": CONF_TILT_STOP_SWITCH,
     "close_includes_tilt": CONF_CLOSE_INCLUDES_TILT,
     "assumed_state": CONF_ASSUMED_STATE,
+    "wait_for_confirmation": CONF_WAIT_FOR_CONFIRMATION,
 }
 
 
@@ -223,6 +226,9 @@ async def ws_get_config(
                 CONF_CLOSE_INCLUDES_TILT, DEFAULT_CLOSE_INCLUDES_TILT
             ),
             "assumed_state": options.get(CONF_ASSUMED_STATE, DEFAULT_ASSUMED_STATE),
+            "wait_for_confirmation": options.get(
+                CONF_WAIT_FOR_CONFIRMATION, DEFAULT_WAIT_FOR_CONFIRMATION
+            ),
         },
     )
 
@@ -254,6 +260,7 @@ async def ws_get_config(
         vol.Optional("reports_command_not_endpoint"): vol.Any(None, bool),
         vol.Optional("invert"): vol.Any(None, bool),
         vol.Optional("assumed_state"): vol.Any(None, bool),
+        vol.Optional("wait_for_confirmation"): vol.Any(None, bool),
         vol.Optional("tilt_mode"): vol.In(
             [
                 "none",

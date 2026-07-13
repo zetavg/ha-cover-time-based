@@ -151,6 +151,12 @@ Pulse mode only. Leave it **on** (the default) for controllers that **latch** th
 
 Turn it **off** for controllers with **automatic end-stop detection**: the motor halts itself at its 0%/100% limit switches, and a stop pulse received _while it is already stopped_ is read as "go to favourite/preset position" (the classic Somfy _my_ behaviour), repositioning the cover on every limit hit. With the option off, no stop is sent at the endpoints. The same flag governs a **separate tilt motor**'s tilt-stop relay at the tilt endpoints. **Switch**, **Toggle**, **Toggle (opposite button)** and wrapped-cover modes are unaffected.
 
+#### Wait for confirmation (Switch mode)
+
+Switch mode only. Leave it **off** (the default) for relays that confirm their new state quickly and reliably — a wired or Zigbee relay's `turn_on`/`turn_off` service call typically completes in milliseconds either way, so this option makes no practical difference for them.
+
+Turn it **on** for relays that confirm state asynchronously over a slow or unreliable connection — for example a **SwitchBot Bot** operated over Bluetooth, where establishing the BLE connection alone has been observed to take 1-5 seconds. With the option off, the integration's travel timer starts counting as soon as the `turn_on`/`turn_off` call is issued, not when the relay actually confirms it switched; on a connection with multi-second, variable delay that decouples the tracked position from the cover's real position, since the timer can run for a while before the motor has actually started moving. With the option on, each relay call blocks until Home Assistant confirms the new state before the timer starts (or the next command is sent), at the cost of the command itself taking as long as the relay's confirmation delay.
+
 ### Assumed state
 
 Available for every device type. A time-based cover calculates its position from travel time without feedback, so by default it reports an _assumed_ state and Home Assistant keeps both the open and close buttons active at all times. Turn **Assumed state** off if you trust the time-based calculation and want the UI to behave like a position-aware cover — greying out actions that can't apply (for example the close button once the cover is already fully closed). Leave it on if the calculation can drift (motor slip, manual operation, power loss mid-travel), since the always-active buttons let you re-issue a command to re-converge.

@@ -42,6 +42,7 @@ from .const import (
     CONF_TRAVEL_STARTUP_DELAY,
     CONF_TRAVEL_TIME_CLOSE,
     CONF_TRAVEL_TIME_OPEN,
+    CONF_WAIT_FOR_CONFIRMATION,
     DEFAULT_ASSUMED_STATE,
     DEFAULT_CLOSE_INCLUDES_TILT,
     DEFAULT_ENDPOINT_RUNON_TIME,
@@ -51,6 +52,7 @@ from .const import (
     DEFAULT_RELAY_REPORTS_OFF,
     DEFAULT_REPORTS_COMMAND_NOT_ENDPOINT,
     DEFAULT_SEND_ENDPOINT_STOP,
+    DEFAULT_WAIT_FOR_CONFIRMATION,
 )
 from .cover_base import CoverTimeBased  # noqa: F401
 from .helpers import resolve_entity
@@ -388,7 +390,12 @@ def _create_cover_from_options(options, device_id="", name=""):
             **switch_args,
         )
     else:
-        return SwitchModeCover(**switch_args)
+        return SwitchModeCover(
+            wait_for_confirmation=options.get(
+                CONF_WAIT_FOR_CONFIRMATION, DEFAULT_WAIT_FOR_CONFIRMATION
+            ),
+            **switch_args,
+        )
 
 
 def devices_from_config(domain_config):

@@ -48,3 +48,15 @@ DEFAULT_RELAY_REPORTS_OFF = True
 # #133), so the stop must not be sent at all.
 CONF_SEND_ENDPOINT_STOP = "send_endpoint_stop"
 DEFAULT_SEND_ENDPOINT_STOP = True
+
+# Switch mode only. When False (default) the relay's turn_on/turn_off service
+# calls are fire-and-forget, matching every other mode — negligible cost for
+# wired or Zigbee relays, whose service calls complete in milliseconds anyway.
+# When True, those calls block until the relay confirms the new state before
+# the travel timer starts (or the next command fires). Needed for relays that
+# confirm asynchronously over an unreliable transport — e.g. a SwitchBot Bot
+# over BLE, where connection setup alone was observed to take 1-5s — since
+# otherwise the timer starts counting before the motor has actually moved,
+# decoupling tracked position from physical position.
+CONF_WAIT_FOR_CONFIRMATION = "wait_for_confirmation"
+DEFAULT_WAIT_FOR_CONFIRMATION = False

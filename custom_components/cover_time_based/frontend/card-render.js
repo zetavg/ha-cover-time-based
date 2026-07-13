@@ -318,6 +318,16 @@ export function renderInputEntities(card, c) {
             (e) => card._updateLocal({ send_endpoint_stop: e.target.checked }),
           )
         : ""}
+      ${c.control_mode === "switch"
+        ? renderToggleWithHelp(
+            card,
+            "wait_for_confirmation.label",
+            "wait_for_confirmation.helper",
+            !!c.wait_for_confirmation,
+            (e) =>
+              card._updateLocal({ wait_for_confirmation: e.target.checked }),
+          )
+        : ""}
       ${renderToggleWithHelp(
         card,
         "assumed_state.label",

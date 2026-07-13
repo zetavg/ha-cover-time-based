@@ -14,6 +14,10 @@ class SwitchModeCover(SwitchCoverTimeBased):
     of the movement. _send_stop turns both direction switches OFF.
     """
 
+    def __init__(self, wait_for_confirmation=False, **kwargs):
+        super().__init__(**kwargs)
+        self._wait_for_confirmation = wait_for_confirmation
+
     def _self_stops_at_endpoints(self) -> bool:
         """Switch mode latches the direction relay ON for the whole travel.
 
@@ -76,7 +80,7 @@ class SwitchModeCover(SwitchCoverTimeBased):
                 "homeassistant",
                 "turn_off",
                 {"entity_id": entity_id},
-                False,
+                self._wait_for_confirmation,
             )
 
     async def _settle_external_endpoint(self) -> None:
@@ -152,13 +156,13 @@ class SwitchModeCover(SwitchCoverTimeBased):
             "homeassistant",
             "turn_off",
             {"entity_id": self._close_switch_entity_id},
-            False,
+            self._wait_for_confirmation,
         )
         await self.hass.services.async_call(
             "homeassistant",
             "turn_on",
             {"entity_id": self._open_switch_entity_id},
-            False,
+            self._wait_for_confirmation,
         )
 
     async def _send_close(self) -> None:
@@ -171,13 +175,13 @@ class SwitchModeCover(SwitchCoverTimeBased):
             "homeassistant",
             "turn_off",
             {"entity_id": self._open_switch_entity_id},
-            False,
+            self._wait_for_confirmation,
         )
         await self.hass.services.async_call(
             "homeassistant",
             "turn_on",
             {"entity_id": self._close_switch_entity_id},
-            False,
+            self._wait_for_confirmation,
         )
 
     async def _send_stop(self) -> None:
@@ -189,11 +193,11 @@ class SwitchModeCover(SwitchCoverTimeBased):
             "homeassistant",
             "turn_off",
             {"entity_id": self._close_switch_entity_id},
-            False,
+            self._wait_for_confirmation,
         )
         await self.hass.services.async_call(
             "homeassistant",
             "turn_off",
             {"entity_id": self._open_switch_entity_id},
-            False,
+            self._wait_for_confirmation,
         )

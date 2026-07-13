@@ -411,8 +411,8 @@ test("wrapped mode has no .entity-grid", async () => {
 test("switch mode shows assumed-state toggle", async () => {
   card = await mountCard(makeHass(), { selectedEntity: "cover.x", config: switchCfg(), activeTab: "device" });
   const toggles = card.shadowRoot.querySelectorAll("ha-switch.toggle-switch");
-  // Exactly 1 toggle: assumed-state only (switch mode has no other toggle-with-help)
-  expect(toggles.length).toBe(1);
+  // Exactly 2 toggles: wait_for_confirmation and assumed-state
+  expect(toggles.length).toBe(2);
 });
 
 // ---------------------------------------------------------------------------

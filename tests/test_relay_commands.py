@@ -34,9 +34,15 @@ def _calls(mock: AsyncMock):
     return mock.call_args_list
 
 
-def _ha(service, entity_id):
-    """Shorthand for a homeassistant.turn_on / turn_off call."""
-    return call("homeassistant", service, {"entity_id": entity_id}, False)
+def _ha(service, entity_id, blocking=False):
+    """Shorthand for a homeassistant.turn_on / turn_off call.
+
+    All modes are fire-and-forget by default. Switch (latching relay) mode's
+    driver-path calls only block when the cover is configured with
+    wait_for_confirmation=True (see cover_switch_mode.py) — callers exercising
+    that option pass blocking=True explicitly.
+    """
+    return call("homeassistant", service, {"entity_id": entity_id}, blocking)
 
 
 def _cover_svc(service, entity_id):
@@ -1112,6 +1118,92 @@ class TestSwitchModeIgnoresStopSwitch:
 
         assert _calls(cover.hass.services.async_call) == [
             _ha("turn_off", "switch.close"),
+            _ha("turn_off", "switch.open"),
+        ]
+
+
+# ===================================================================
+# Switch mode: wait_for_confirmation option
+# ===================================================================
+#
+# Exercised through make_cover -> _create_cover_from_options (the real
+# options-entry factory in cover.py), unlike test_cover_switch_mode.py's
+# direct SwitchModeCover(...) construction, so the config threading itself
+# (options.get(CONF_WAIT_FOR_CONFIRMATION, ...) -> constructor kwarg) is
+# covered too, not just cover_switch_mode.py's own behavior.
+
+
+class TestSwitchModeWaitForConfirmation:
+    """wait_for_confirmation defaults to False (fire-and-forget, matching
+    every other mode); set True to block relay calls until confirmed —
+    see cover_switch_mode.py and const.py for why."""
+
+    @pytest.mark.asyncio
+    async def test_defaults_to_non_blocking(self, make_cover):
+        cover = make_cover(control_mode=CONTROL_MODE_SWITCH)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover._async_handle_command(SERVICE_OPEN_COVER)
+
+        assert _calls(cover.hass.services.async_call) == [
+            _ha("turn_off", "switch.close"),
+            _ha("turn_on", "switch.open"),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_enabled_blocks_open(self, make_cover):
+        cover = make_cover(control_mode=CONTROL_MODE_SWITCH, wait_for_confirmation=True)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover._async_handle_command(SERVICE_OPEN_COVER)
+
+        assert _calls(cover.hass.services.async_call) == [
+            _ha("turn_off", "switch.close", blocking=True),
+            _ha("turn_on", "switch.open", blocking=True),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_enabled_blocks_close(self, make_cover):
+        cover = make_cover(control_mode=CONTROL_MODE_SWITCH, wait_for_confirmation=True)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover._async_handle_command(SERVICE_CLOSE_COVER)
+
+        assert _calls(cover.hass.services.async_call) == [
+            _ha("turn_off", "switch.open", blocking=True),
+            _ha("turn_on", "switch.close", blocking=True),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_enabled_blocks_stop(self, make_cover):
+        cover = make_cover(control_mode=CONTROL_MODE_SWITCH, wait_for_confirmation=True)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover._async_handle_command(SERVICE_STOP_COVER)
+
+        assert _calls(cover.hass.services.async_call) == [
+            _ha("turn_off", "switch.close", blocking=True),
+            _ha("turn_off", "switch.open", blocking=True),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_only_affects_switch_mode(self, make_cover):
+        """The option is Switch-mode-only; other modes ignore it entirely."""
+        cover = make_cover(
+            control_mode=CONTROL_MODE_PULSE,
+            stop_switch="switch.stop",
+            wait_for_confirmation=True,
+        )
+        with (
+            patch.object(cover, "async_write_ha_state"),
+            patch(
+                "custom_components.cover_time_based.cover_pulse_mode.sleep",
+                new_callable=AsyncMock,
+            ),
+        ):
+            await cover._async_handle_command(SERVICE_OPEN_COVER)
+            await _drain_tasks(cover)
+
+        assert _calls(cover.hass.services.async_call) == [
+            _ha("turn_off", "switch.close"),
+            _ha("turn_on", "switch.open"),
+            _ha("turn_off", "switch.stop"),
             _ha("turn_off", "switch.open"),
         ]
 

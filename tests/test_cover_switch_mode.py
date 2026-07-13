@@ -2,6 +2,17 @@
 
 Each test verifies the exact sequence of homeassistant.turn_on/turn_off
 service calls for the latching relay (switch) mode.
+
+By default the calls are fire-and-forget (blocking=False), matching every
+other mode. See TestSwitchModeBlockingCalls below for the wait_for_confirmation
+option, which makes them block instead: for relays that confirm state
+asynchronously (e.g. a SwitchBot Bot over BLE, with multi-second connection
+delays), the caller in cover_base.py starts the travel timer immediately
+after these calls return. A non-blocking call returns before the relay
+actually confirms on/off, so the timer would start counting before the motor
+has actually started moving — decoupling tracked position from reality.
+Wired/Zigbee relays are unaffected either way since their service calls
+already complete in milliseconds.
 """
 
 import asyncio
@@ -28,6 +39,7 @@ def _make_switch_cover(
     tilt_open_switch=None,
     tilt_close_switch=None,
     tilt_stop_switch=None,
+    wait_for_confirmation=False,
 ):
     """Create a SwitchModeCover wired to a mock hass."""
     cover = SwitchModeCover(
@@ -48,6 +60,7 @@ def _make_switch_cover(
         tilt_open_switch=tilt_open_switch,
         tilt_close_switch=tilt_close_switch,
         tilt_stop_switch=tilt_stop_switch,
+        wait_for_confirmation=wait_for_confirmation,
     )
     hass = MagicMock()
     hass.services.async_call = AsyncMock()
@@ -65,8 +78,8 @@ def _calls(mock: AsyncMock):
     return mock.call_args_list
 
 
-def _ha(service, entity_id):
-    return call("homeassistant", service, {"entity_id": entity_id}, False)
+def _ha(service, entity_id, blocking=False):
+    return call("homeassistant", service, {"entity_id": entity_id}, blocking)
 
 
 # ---------------------------------------------------------------------------
@@ -151,6 +164,100 @@ class TestSwitchModeSendStop:
             _ha("turn_off", "switch.close"),
             _ha("turn_off", "switch.open"),
         ]
+
+
+# ---------------------------------------------------------------------------
+# wait_for_confirmation option
+# ---------------------------------------------------------------------------
+#
+# cover_base.py starts the travel timer as soon as _send_open/_send_close
+# return, assuming the relay call already completed. For a relay that confirms
+# asynchronously over an unreliable transport (a SwitchBot Bot over BLE, with
+# observed 1-5s connection delays), a non-blocking call returns before the
+# relay is actually on — the timer would start counting before the motor has
+# actually started moving, decoupling tracked position from physical position.
+# wait_for_confirmation (default False, matching every other mode) opts a
+# cover into blocking instead. _send_stop and _interlock_off block for the
+# same reason: so that whatever runs next (a new command, the external-echo
+# guard) is acting on a relay state that is actually confirmed, not merely
+# requested.
+
+
+def _blocking_flags(mock: AsyncMock):
+    """Extract the blocking argument (4th positional) from each call."""
+    return [c.args[3] for c in mock.call_args_list]
+
+
+class TestSwitchModeBlockingCallsDefaultOff:
+    """wait_for_confirmation defaults to False: fire-and-forget, unchanged
+    from every other mode — zero behavior change for existing wired-relay
+    covers that never configure this option."""
+
+    @pytest.mark.asyncio
+    async def test_send_open_calls_are_not_blocking(self):
+        cover = _make_switch_cover()
+        await cover._send_open()
+
+        assert _blocking_flags(cover.hass.services.async_call) == [False, False]
+
+    @pytest.mark.asyncio
+    async def test_send_close_calls_are_not_blocking(self):
+        cover = _make_switch_cover()
+        await cover._send_close()
+
+        assert _blocking_flags(cover.hass.services.async_call) == [False, False]
+
+    @pytest.mark.asyncio
+    async def test_send_stop_calls_are_not_blocking(self):
+        cover = _make_switch_cover()
+        await cover._send_stop()
+
+        assert _blocking_flags(cover.hass.services.async_call) == [False, False]
+
+    @pytest.mark.asyncio
+    async def test_interlock_off_call_is_not_blocking(self):
+        cover = _make_switch_cover()
+        _set_switch_states(cover, {"switch.close": "on"})
+
+        with patch(_CALL_LATER, return_value=MagicMock()):
+            await cover._interlock_off(cover._close_switch_entity_id)
+
+        assert _blocking_flags(cover.hass.services.async_call) == [False]
+
+
+class TestSwitchModeBlockingCallsEnabled:
+    """wait_for_confirmation=True blocks every relay call until confirmed."""
+
+    @pytest.mark.asyncio
+    async def test_send_open_calls_are_blocking(self):
+        cover = _make_switch_cover(wait_for_confirmation=True)
+        await cover._send_open()
+
+        assert _blocking_flags(cover.hass.services.async_call) == [True, True]
+
+    @pytest.mark.asyncio
+    async def test_send_close_calls_are_blocking(self):
+        cover = _make_switch_cover(wait_for_confirmation=True)
+        await cover._send_close()
+
+        assert _blocking_flags(cover.hass.services.async_call) == [True, True]
+
+    @pytest.mark.asyncio
+    async def test_send_stop_calls_are_blocking(self):
+        cover = _make_switch_cover(wait_for_confirmation=True)
+        await cover._send_stop()
+
+        assert _blocking_flags(cover.hass.services.async_call) == [True, True]
+
+    @pytest.mark.asyncio
+    async def test_interlock_off_call_is_blocking(self):
+        cover = _make_switch_cover(wait_for_confirmation=True)
+        _set_switch_states(cover, {"switch.close": "on"})
+
+        with patch(_CALL_LATER, return_value=MagicMock()):
+            await cover._interlock_off(cover._close_switch_entity_id)
+
+        assert _blocking_flags(cover.hass.services.async_call) == [True]
 
 
 # ---------------------------------------------------------------------------
