@@ -874,10 +874,11 @@ class TestSwitchModePendingSwitchStop:
         with patch.object(cover, "async_write_ha_state"):
             await cover._async_handle_command(SERVICE_STOP_COVER)
 
-        # open switch was ON -> line 137 hit
+        # open switch was ON -> turned off FIRST so the cover stops
+        # immediately, rather than waiting on the already-off close switch.
         assert _calls(cover.hass.services.async_call) == [
-            _ha("turn_off", "switch.close"),
             _ha("turn_off", "switch.open"),
+            _ha("turn_off", "switch.close"),
         ]
 
     @pytest.mark.asyncio

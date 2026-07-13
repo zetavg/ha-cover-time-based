@@ -166,6 +166,72 @@ class TestSwitchModeSendStop:
         ]
 
 
+class TestSwitchModeSendStopOrdering:
+    """_send_stop turns off whichever relay is actually driving the motor
+    FIRST, so the cover stops immediately.
+
+    Order never matters for turning a relay OFF (the up/down interlock in
+    _send_open/_send_close only protects against turning one ON while the
+    other is still on) — but turning off the already-off relay first
+    needlessly delays the active relay's turn_off, which under
+    wait_for_confirmation means waiting out a full (irrelevant) confirmation
+    before the command that actually stops the motor is even sent.
+    """
+
+    @pytest.mark.asyncio
+    async def test_open_active_turns_off_open_first(self):
+        cover = _make_switch_cover()
+        _set_switch_states(cover, {"switch.open": "on", "switch.close": "off"})
+
+        await cover._send_stop()
+
+        assert _calls(cover.hass.services.async_call) == [
+            _ha("turn_off", "switch.open"),
+            _ha("turn_off", "switch.close"),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_close_active_turns_off_close_first(self):
+        cover = _make_switch_cover()
+        _set_switch_states(cover, {"switch.open": "off", "switch.close": "on"})
+
+        await cover._send_stop()
+
+        assert _calls(cover.hass.services.async_call) == [
+            _ha("turn_off", "switch.close"),
+            _ha("turn_off", "switch.open"),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_neither_active_keeps_default_order(self):
+        cover = _make_switch_cover()
+        _set_switch_states(cover, {"switch.open": "off", "switch.close": "off"})
+
+        await cover._send_stop()
+
+        assert _calls(cover.hass.services.async_call) == [
+            _ha("turn_off", "switch.close"),
+            _ha("turn_off", "switch.open"),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_open_active_still_blocks_open_first_when_confirming(self):
+        """The reordering applies under wait_for_confirmation too — this is
+        exactly the scenario that made the bug severe: a redundant confirmed
+        turn_off on the inactive relay was delaying the real stop by a full
+        BLE confirmation round-trip."""
+        cover = _make_switch_cover(wait_for_confirmation=True)
+        _set_switch_states(cover, {"switch.open": "on", "switch.close": "off"})
+
+        await cover._send_stop()
+
+        assert _blocking_flags(cover.hass.services.async_call) == [True, True]
+        assert _calls(cover.hass.services.async_call) == [
+            _ha("turn_off", "switch.open", blocking=True),
+            _ha("turn_off", "switch.close", blocking=True),
+        ]
+
+
 # ---------------------------------------------------------------------------
 # wait_for_confirmation option
 # ---------------------------------------------------------------------------

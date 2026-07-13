@@ -189,19 +189,35 @@ class SwitchModeCover(SwitchCoverTimeBased):
         )
 
     async def _send_stop(self) -> None:
-        if self._switch_is_on(self._close_switch_entity_id):
+        close_is_on = self._switch_is_on(self._close_switch_entity_id)
+        open_is_on = self._switch_is_on(self._open_switch_entity_id)
+        if close_is_on:
             self._mark_switch_pending(self._close_switch_entity_id, 1)
-        if self._switch_is_on(self._open_switch_entity_id):
+        if open_is_on:
             self._mark_switch_pending(self._open_switch_entity_id, 1)
+
+        # Turn off whichever relay is actually driving the motor first, so
+        # the cover stops immediately. Order never matters for turning a
+        # relay OFF -- the up/down interlock (see _send_open/_send_close)
+        # only protects against turning one ON while the other is still on
+        # -- but turning off the already-off relay first needlessly delays
+        # the active relay's turn_off behind a redundant call, which under
+        # wait_for_confirmation means a full confirmation wait for a relay
+        # that was never driving the motor in the first place.
+        first_entity_id, second_entity_id = (
+            (self._open_switch_entity_id, self._close_switch_entity_id)
+            if open_is_on
+            else (self._close_switch_entity_id, self._open_switch_entity_id)
+        )
         await self.hass.services.async_call(
             "homeassistant",
             "turn_off",
-            {"entity_id": self._close_switch_entity_id},
+            {"entity_id": first_entity_id},
             self._wait_for_confirmation,
         )
         await self.hass.services.async_call(
             "homeassistant",
             "turn_off",
-            {"entity_id": self._open_switch_entity_id},
+            {"entity_id": second_entity_id},
             self._wait_for_confirmation,
         )
