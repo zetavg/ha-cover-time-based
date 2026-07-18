@@ -49,6 +49,26 @@
         }
       }
     },
+    "force_close": {
+      "name": "Forçar fecho",
+      "description": "Fecha a cobertura durante o tempo de percurso configurado, ignorando a posição monitorizada. Utilize quando precisar de garantir que a cobertura está fisicamente fechada, mesmo que a posição monitorizada possa estar incorreta.",
+      "fields": {
+        "entity_id": {
+          "name": "Identificador",
+          "description": "O identificador da cobertura a forçar o fecho."
+        }
+      }
+    },
+    "force_open": {
+      "name": "Forçar abertura",
+      "description": "Abre a cobertura durante o tempo de percurso configurado, ignorando a posição monitorizada. Utilize quando precisar de garantir que a cobertura está fisicamente aberta, mesmo que a posição monitorizada possa estar incorreta.",
+      "fields": {
+        "entity_id": {
+          "name": "Identificador",
+          "description": "O identificador da cobertura a forçar a abertura."
+        }
+      }
+    },
     "start_calibration": {
       "name": "Iniciar calibração",
       "description": "Inicia um teste de calibração para medir um parâmetro de temporização. O estore começará a mover-se — chame stop_calibration quando o ponto final desejado for atingido.",

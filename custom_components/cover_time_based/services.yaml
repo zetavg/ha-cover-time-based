@@ -30,6 +30,18 @@ set_known_tilt_position:
           step: 1
           unit_of_measurement: "%"
 
+force_close:
+  target:
+    entity:
+      domain: cover
+      integration: cover_time_based
+
+force_open:
+  target:
+    entity:
+      domain: cover
+      integration: cover_time_based
+
 start_calibration:
   fields:
     entity_id:

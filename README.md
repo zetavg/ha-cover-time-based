@@ -280,6 +280,14 @@ Manually set the internal tilt position of a cover.
 | entity_id     | The cover entity                 |
 | tilt_position | The tilt position to set (0-100) |
 
+### `cover_time_based.force_close` / `cover_time_based.force_open`
+
+Drive to fully closed/open for the full configured travel time, ignoring the tracked position entirely. A plain `close_cover`/`open_cover` sizes its drive time off the tracked position — efficient, but only as reliable as that tracking, and it no-ops if the tracker already believes the cover is at the target. Use `force_close`/`force_open` when you need a guarantee the cover is physically at that endpoint regardless of what the tracker currently believes (right or wrong) or whether the cover is already moving — for example an "away" automation that must ensure the cover is closed no matter what state it was left in.
+
+| Field     | Description       |
+| --------- | ------------------ |
+| entity_id | The cover entity |
+
 ### `cover_time_based.start_calibration`
 
 Start a calibration test to measure a timing parameter.

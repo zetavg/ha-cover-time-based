@@ -517,6 +517,30 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
             return
         await self._async_move_to_endpoint(target=100)
 
+    async def force_close(self, **kwargs) -> None:
+        """Drive to fully closed for the full configured travel time,
+        ignoring the tracked position entirely.
+
+        A plain close_cover sizes its drive time off the tracked position —
+        efficient, but only as reliable as that tracking. For a caller that
+        needs a guarantee the cover is physically closed (e.g. an "away"
+        automation), clear the tracker first so _async_move_to_endpoint
+        takes its "position unknown" path: assume the opposite endpoint and
+        drive the full configured close time, the same safety margin used
+        after an external/raw command with no position feedback. This also
+        bypasses close_cover's "already at 0" and in-motion-stops-first
+        shortcuts, both of which would otherwise skip or shorten the drive
+        based on a tracked position this call is explicitly not trusting.
+        """
+        self.travel_calc.clear_position()
+        await self.async_close_cover()
+
+    async def force_open(self, **kwargs) -> None:
+        """Drive to fully open for the full configured travel time,
+        ignoring the tracked position entirely. See force_close."""
+        self.travel_calc.clear_position()
+        await self.async_open_cover()
+
     def _settled_at_endpoint(self, endpoint: int) -> bool:
         """Return True when the tracker is stopped exactly at ``endpoint`` (0 or
         100) and a re-drive there would be a pure resync — nothing to cancel or

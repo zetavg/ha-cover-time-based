@@ -506,8 +506,9 @@ class TestAsyncSetupPlatform:
 
         assert len(added_entities) == 1
         assert isinstance(added_entities[0], SwitchModeCover)
-        # Should register services
-        assert platform.async_register_entity_service.call_count == 2
+        # Should register services: set_known_position, set_known_tilt_position,
+        # force_close, force_open
+        assert platform.async_register_entity_service.call_count == 4
 
 
 # ===================================================================
@@ -547,7 +548,8 @@ class TestAsyncSetupEntry:
 
         assert len(added_entities) == 1
         assert added_entities[0].name == "My Cover"
-        assert platform.async_register_entity_service.call_count == 2
+        # set_known_position, set_known_tilt_position, force_close, force_open
+        assert platform.async_register_entity_service.call_count == 4
 
 
 # ===================================================================
