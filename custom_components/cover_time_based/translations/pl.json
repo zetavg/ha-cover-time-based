@@ -49,6 +49,26 @@
         }
       }
     },
+    "force_close": {
+      "name": "Wymuś zamknięcie",
+      "description": "Zamyka roletę przez pełny skonfigurowany czas przejazdu, ignorując śledzoną pozycję. Użyj, gdy potrzebujesz mieć pewność, że roleta jest fizycznie zamknięta, nawet jeśli śledzona pozycja może być błędna.",
+      "fields": {
+        "entity_id": {
+          "name": "ID encji",
+          "description": "ID encji rolety do wymuszonego zamknięcia."
+        }
+      }
+    },
+    "force_open": {
+      "name": "Wymuś otwarcie",
+      "description": "Otwiera roletę przez pełny skonfigurowany czas przejazdu, ignorując śledzoną pozycję. Użyj, gdy potrzebujesz mieć pewność, że roleta jest fizycznie otwarta, nawet jeśli śledzona pozycja może być błędna.",
+      "fields": {
+        "entity_id": {
+          "name": "ID encji",
+          "description": "ID encji rolety do wymuszonego otwarcia."
+        }
+      }
+    },
     "start_calibration": {
       "name": "Rozpocznij kalibrację",
       "description": "Rozpoczyna test kalibracyjny do pomiaru parametru czasowego. Roleta zacznie się poruszać — wywołaj stop_calibration, gdy zostanie osiągnięty punkt docelowy.",

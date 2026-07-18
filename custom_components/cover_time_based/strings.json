@@ -49,6 +49,26 @@
         }
       }
     },
+    "force_close": {
+      "name": "Force close",
+      "description": "Drives the cover closed for the full configured travel time, ignoring the tracked position. Use when you need a guarantee the cover is physically closed, even if the tracked position might be wrong.",
+      "fields": {
+        "entity_id": {
+          "name": "Entity ID",
+          "description": "The entity ID of the cover to force closed."
+        }
+      }
+    },
+    "force_open": {
+      "name": "Force open",
+      "description": "Drives the cover open for the full configured travel time, ignoring the tracked position. Use when you need a guarantee the cover is physically open, even if the tracked position might be wrong.",
+      "fields": {
+        "entity_id": {
+          "name": "Entity ID",
+          "description": "The entity ID of the cover to force open."
+        }
+      }
+    },
     "start_calibration": {
       "name": "Start calibration",
       "description": "Start a calibration test to measure a timing parameter. The cover will begin moving — call stop_calibration when the desired endpoint is reached.",

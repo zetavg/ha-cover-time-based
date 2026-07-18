@@ -111,6 +111,13 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         self._delay_task = None
         self._startup_delay_task = None
         self._last_command = None
+        # Endpoint a force_open/force_close is driving toward (100 or 0), or
+        # None when no force move is in flight. While set, the reported
+        # position is held one step short of that endpoint and the cover
+        # reports not-yet-closed for a force_close, snapping to the exact
+        # endpoint only once the whole guaranteed drive (including its endpoint
+        # tail) completes. See force_open / _finish_force_if_active.
+        self._force_target: int | None = None
         # Drives the post-travel tilt phase via _start_tilt_restore (consumed
         # by the auto-updater when travel reaches endpoint). Set by:
         #   - _plan_tilt_for_travel (mid-position moves: restore prior tilt;
@@ -309,7 +316,19 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
     @property
     def current_cover_position(self) -> int | None:
         """Return the current position of the cover."""
-        return self.travel_calc.current_position()
+        return self._apply_force_hold(self.travel_calc.current_position())
+
+    def _apply_force_hold(self, position: int | None) -> int | None:
+        """Hold a reported position one step short of the endpoint during a
+        force_open/force_close, so "fully open/closed" is only reported once the
+        whole guaranteed drive (including its endpoint tail) has finished, not
+        the instant the travel timer elapses. A no-op outside a force move (and
+        for a None position). See force_open / _finish_force_if_active."""
+        if self._force_target is None or position is None:
+            return position
+        if self._force_target == 100:
+            return min(position, 99)
+        return max(position, 1)  # force_target == 0
 
     @property
     def current_cover_tilt_position(self) -> int | None:
@@ -382,6 +401,12 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         current_cover_tilt_position. This matches HA's general cover
         semantics and is what drives the built-in toggle action.
         """
+        if self._force_target == 0:
+            # force_close in flight: hold "not closed" (matching the held 1%
+            # position) until the guaranteed drive completes, so the closed
+            # state flips only when the whole operation is done, not the
+            # instant the travel timer elapses. See _finish_force_if_active.
+            return False
         return self.travel_calc.is_closed()
 
     @property
@@ -432,6 +457,7 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         """
         self._require_configured()
         self._log("async_close_cover")
+        self._clear_force_hold()
         if not self._triggered_externally and (
             self._travel_axis_opening() or self._travel_axis_closing()
         ):
@@ -499,6 +525,7 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         """
         self._require_configured()
         self._log("async_open_cover")
+        self._clear_force_hold()
         if not self._triggered_externally and (
             self._travel_axis_opening() or self._travel_axis_closing()
         ):
@@ -516,6 +543,76 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
             self._log("async_open_cover :: already settled at 100, skipping resync")
             return
         await self._async_move_to_endpoint(target=100)
+
+    async def force_close(self, **kwargs) -> None:
+        """Drive to fully closed for the full configured travel time,
+        ignoring the tracked position entirely.
+
+        A plain close_cover sizes its drive time off the tracked position —
+        efficient, but only as reliable as that tracking. For a caller that
+        needs a guarantee the cover is physically closed (e.g. an "away"
+        automation), clear the tracker first so _async_move_to_endpoint
+        takes its "position unknown" path: assume the opposite endpoint and
+        drive the full configured close time, the same safety margin used
+        after an external/raw command with no position feedback. This also
+        bypasses close_cover's "already at 0" and in-motion-stops-first
+        shortcuts, both of which would otherwise skip or shorten the drive
+        based on a tracked position this call is explicitly not trusting.
+
+        The reported position is held at 1% and the cover reports not-yet-closed
+        for the whole operation, snapping to 0/closed only once the drive
+        (including its endpoint tail) actually completes — see force_open. The
+        force target is set *after* delegating so async_close_cover's own
+        position/reversal logic runs unheld; the hold then engages for the drive
+        the auto-updater is about to animate.
+        """
+        self.travel_calc.clear_position()
+        await self.async_close_cover()
+        self._force_target = 0
+        self.async_write_ha_state()
+
+    async def force_open(self, **kwargs) -> None:
+        """Drive to fully open for the full configured travel time,
+        ignoring the tracked position entirely. See force_close.
+
+        While the drive runs, the reported position is held one step short of
+        the endpoint (99%) — through the travel and its endpoint tail — and
+        snaps to 100% only when the operation actually completes, so an
+        automation keyed on "fully open" fires when the guaranteed drive is
+        truly done rather than when the travel timer first elapses. A plain
+        open_cover is unchanged (it still reports 100% as soon as the timer
+        elapses); the hold is a force-move-only behaviour, kept distinct from
+        the endpoint run-on (which is invisible on ordinary moves).
+        """
+        self.travel_calc.clear_position()
+        await self.async_open_cover()
+        self._force_target = 100
+        self.async_write_ha_state()
+
+    def _finish_force_if_active(self) -> None:
+        """Release the force hold once the guaranteed drive has fully finished.
+
+        Called at the final relay-off of a force move — the end of the endpoint
+        run-on (_delayed_stop) or the immediate endpoint stop in
+        auto_stop_if_necessary — this drops the 99/1 hold and the not-yet-closed
+        override so the reported position snaps to the exact endpoint the
+        tracker already sits at. A no-op when no force move is active (ordinary
+        moves leave _force_target None, so their run-on is unaffected). See
+        force_open."""
+        if self._force_target is None:
+            return
+        self._log("_finish_force_if_active :: force move complete, releasing hold")
+        self._force_target = None
+        self.async_write_ha_state()
+
+    def _clear_force_hold(self) -> None:
+        """Drop any active force hold because a new top-level command is taking
+        over — a plain open/close/stop/set_position supersedes an in-flight
+        force move, so its reported position should follow the new move rather
+        than stay held. force_open/force_close set _force_target *after*
+        delegating to their normal path, so this never clears their own hold.
+        See _finish_force_if_active."""
+        self._force_target = None
 
     def _settled_at_endpoint(self, endpoint: int) -> bool:
         """Return True when the tracker is stopped exactly at ``endpoint`` (0 or
@@ -569,6 +666,7 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         """Turn the device stop."""
         self._require_configured()
         self._log("async_stop_cover")
+        self._clear_force_hold()
         tilt_restore_was_active = self._tilt_restore_active
         tilt_pre_step_was_active = (
             self._pending_travel_target is not None
@@ -884,6 +982,7 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
     async def set_position(self, position):
         """Move cover to a designated position."""
         self._self_initiated_movement = not self._triggered_externally
+        self._clear_force_hold()
         await self._abandon_active_lifecycle()
         current = self.travel_calc.current_position()
         target = position
@@ -1535,6 +1634,10 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
             endpoint_applies = (
                 self._at_endpoint(current_travel) and not self._moving_tilt
             )
+            # A run-on defers the relay-off (and, for a force move, the hold
+            # release) to _delayed_stop; every other branch stops now, so a
+            # held force move is released at the tail below.
+            deferred_stop = False
             if self._motor_stops_itself():
                 # The device drives to the target and holds there on its own
                 # (e.g. a wrapped cover commanded via set_cover_position). Any
@@ -1573,6 +1676,7 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
                 self._delay_task = self.hass.async_create_task(
                     self._delayed_stop(self._endpoint_runon_time)
                 )
+                deferred_stop = True
             elif self._relay_confirms_asynchronously() and not self._moving_tilt:
                 await self._stop_and_correct_overshoot(current_travel)
             else:
@@ -1580,6 +1684,11 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
             self._last_command = None
             self._moving_tilt_motor = False
             self._moving_tilt = False
+            if not deferred_stop:
+                # Relay already off (no run-on): a held force move's guaranteed
+                # drive is done, so release the hold now. When deferred, the
+                # release happens in _delayed_stop instead.
+                self._finish_force_if_active()
             await self._async_persist_position()
 
     async def _stop_and_correct_overshoot(self, target: int) -> None:
@@ -1733,6 +1842,10 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
             await self._async_handle_command(SERVICE_STOP_COVER)
             self._last_command = None
             self._delay_task = None
+            # The endpoint run-on is the tail of a force move's guaranteed
+            # drive; releasing the hold here snaps a held force_open/force_close
+            # to its exact endpoint. No-op for ordinary run-on.
+            self._finish_force_if_active()
         except asyncio.CancelledError:
             self._log("_delayed_stop :: delay cancelled")
             self._delay_task = None
