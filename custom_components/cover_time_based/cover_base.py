@@ -664,9 +664,17 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         reversal checks are unaffected: they key off the force-independent
         _travel_or_tilt_* helpers. Delegates to the close *impl*, not the public
         close_cover, so the always-force-close routing can't recurse here.
+
+        Because clearing the tracker bypasses the normal stop-first reversal path
+        (which applies _direction_change_delay), an active *opening* move is
+        stopped and settled first so the close relay isn't energised while the
+        open relay is still mechanically releasing — see
+        _settle_before_force_reverse.
         """
-        self._force_start_pos = self.current_cover_position
+        start = self.current_cover_position
+        await self._settle_before_force_reverse(opposite_opening=True)
         self.travel_calc.clear_position()
+        self._force_start_pos = start
         self._force_target = 0
         self._force_setup = True
         try:
@@ -689,12 +697,16 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         elapses); the hold is a force-move-only behaviour, kept distinct from
         the endpoint run-on (which is invisible on ordinary moves). The hold is
         engaged *before* delegating (guarded by _force_setup) so the impl's own
-        state write doesn't flash the assumed-0 seed — see force_close.
-        Delegates to the open *impl* so the always-force-open routing can't
-        recurse.
+        state write doesn't flash the assumed-0 seed — see force_close. An active
+        *closing* move is stopped and settled first so the open relay isn't
+        energised while the close relay is still releasing (see force_close /
+        _settle_before_force_reverse). Delegates to the open *impl* so the
+        always-force-open routing can't recurse.
         """
-        self._force_start_pos = self.current_cover_position
+        start = self.current_cover_position
+        await self._settle_before_force_reverse(opposite_opening=False)
         self.travel_calc.clear_position()
+        self._force_start_pos = start
         self._force_target = 100
         self._force_setup = True
         try:
@@ -702,6 +714,41 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         finally:
             self._force_setup = False
         self.async_write_ha_state()
+
+    async def _settle_before_force_reverse(self, *, opposite_opening: bool) -> None:
+        """Stop-and-settle an in-progress move in the *opposite* direction before
+        a force drive energises its own direction relay.
+
+        force_open/force_close clear the tracked position and deliberately bypass
+        the normal stop-first reversal path — the one place set_position and the
+        external-trigger reversal already insert _direction_change_delay between
+        turning the old direction relay off and the new one on. So a force that
+        reverses a live move (e.g. an always-force close pressed while force_open
+        is still running, or force_close over an ordinary opening move) would
+        otherwise flip the relays back-to-back, energising one direction while
+        the other is still mechanically releasing. Freeze the tracker, stop the
+        auto-updater (so the reported position holds through the pause rather
+        than drifting), turn the motor off, and wait out the settle.
+
+        A no-op when the opposite direction isn't actually driving — forcing from
+        rest, or continuing the same direction, adds no delay — and for
+        externally-triggered moves (the relay is driven from outside HA, so the
+        integration must not fire its own stop)."""
+        opposite_active = (
+            self._travel_axis_opening()
+            if opposite_opening
+            else self._travel_axis_closing()
+        )
+        if not opposite_active or self._triggered_externally:
+            return
+        self._log(
+            "_settle_before_force_reverse :: stopping active %s move before reversing",
+            "opening" if opposite_opening else "closing",
+        )
+        self.travel_calc.stop()
+        self.stop_auto_updater()
+        await self._async_handle_command(SERVICE_STOP_COVER)
+        await self._direction_change_delay()
 
     def _finish_force_if_active(self) -> None:
         """Release the force hold once the guaranteed drive has fully finished.
@@ -723,19 +770,28 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
     def _clear_force_hold(self) -> None:
         """Drop any active force hold because a new top-level command is taking
         over — a plain open/close/stop/set_position supersedes an in-flight
-        force move, so its reported position should follow the new move rather
-        than stay held.
+        force move.
 
-        Snap the tracker to the position we were *reporting* (the remapped
-        physical estimate) before releasing the hold. The superseding command
-        sizes its next move off ``travel_calc.current_position()``, but during a
-        force move that raw tracker holds the assumed-opposite-endpoint seed the
-        full-time drive runs from — not the real position — so without this a
-        set-position issued while a force_open sits at 99% would compute its move
-        (direction and distance) from the seed and go the wrong way / wrong
-        distance. force_open/force_close clear the tracker *before* their own
-        impl calls this, so ``current_cover_position`` reads None on setup and
-        there is nothing to snap (their own start capture handles that path).
+        Re-present the interrupted force drive as an *ordinary in-progress move*
+        toward the force endpoint, positioned at what we were reporting (the
+        remapped physical estimate), rather than the raw assumed-opposite-endpoint
+        seed the full-time drive runs from. This hands the superseding command a
+        state its normal logic already handles correctly:
+
+        - It sizes its next move off ``travel_calc.current_position()``, which is
+          now the reported position — so direction and distance are right (a
+          set-position while a force_open sits at 99% closes from 99%, not from
+          the seed).
+        - ``is_traveling`` stays True with the force direction and ``_last_command``
+          restored, so set_position's reversal path (stop → settle → reverse) and
+          its retarget-if-same-direction path engage exactly as for a normal move.
+        - ``position_reached`` stays False, so a stray in-flight auto_stop tick
+          left over from the force drive is a no-op instead of stopping the new
+          move's motor mid-command (which stranded the tracker moving with the
+          relay already off).
+
+        force_open/force_close clear the tracker *before* their own impl calls
+        this, and are guarded by _force_setup, so setup never re-presents.
         See _finish_force_if_active.
         """
         if self._force_setup:
@@ -745,18 +801,17 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         if self._force_target is None:
             self._force_start_pos = None
             return
+        target = self._force_target
         reported = self.current_cover_position
         self._force_target = None
         self._force_start_pos = None
-        if reported is not None:
-            self.travel_calc.stop_at(reported)
-        # A force move mid-drive left the auto-updater running. With the tracker
-        # now snapped to a stopped (position-reached) state, a stray tick would
-        # fire auto_stop_if_necessary in the middle of the superseding command;
-        # stop it here (idempotent — already stopped once a force move has
-        # reached its endpoint tail). The superseding move restarts it via
-        # _begin_movement.
-        self.stop_auto_updater()
+        if reported is None:
+            return
+        self.travel_calc.update_position(reported)
+        self.travel_calc.start_travel(target)
+        self._last_command = (
+            SERVICE_OPEN_COVER if target == 100 else SERVICE_CLOSE_COVER
+        )
 
     def _settled_at_endpoint(self, endpoint: int) -> bool:
         """Return True when the tracker is stopped exactly at ``endpoint`` (0 or

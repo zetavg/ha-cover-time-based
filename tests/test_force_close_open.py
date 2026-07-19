@@ -12,7 +12,7 @@ moving in the opposite direction.
 import asyncio
 
 import pytest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from custom_components.cover_time_based.cover import CONTROL_MODE_SWITCH
 from custom_components.cover_time_based.travel_calculator import TravelStatus
@@ -99,18 +99,61 @@ class TestForceClose:
     async def test_overrides_an_in_progress_opening_move(self, make_cover):
         """Called while the cover is actively opening, force_close must
         still result in a full-distance closing move, not get stuck or
-        confused by the in-progress opposite-direction tracking."""
+        confused by the in-progress opposite-direction tracking. Reversing an
+        active move settles first (see _settle_before_force_reverse)."""
         cover = _switch_cover(make_cover)
         with patch.object(cover, "async_write_ha_state"):
             await cover.async_open_cover()
         assert cover.travel_calc.travel_direction == TravelStatus.DIRECTION_UP
 
-        with patch.object(cover, "async_write_ha_state"):
+        settle = AsyncMock()
+        with patch.object(cover, "async_write_ha_state"), patch.object(
+            cover, "_direction_change_delay", new=settle
+        ):
             await cover.force_close()
 
+        settle.assert_awaited()  # settled before energising the close relay
         assert cover.travel_calc.travel_direction == TravelStatus.DIRECTION_DOWN
         assert cover.travel_calc._travel_to_position == 0
         assert cover.travel_calc._last_known_position == 100
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_force_reverse_turns_off_opposite_relay_before_settle(
+        self, make_cover
+    ):
+        """Mechanical safety: force_close over an active opening move turns the
+        open relay OFF and settles BEFORE the close relay is energised — it does
+        not flip the relays back-to-back (which could drive the motor both ways
+        while the open relay is still releasing)."""
+        cover = _switch_cover(make_cover)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.async_open_cover()  # open relay driven on
+        cover.hass.services.async_call.reset_mock()
+
+        order = {}
+
+        async def settle():
+            order["before"] = len(_ha_calls(cover))
+
+        with patch.object(cover, "async_write_ha_state"), patch.object(
+            cover, "_direction_change_delay", new=settle
+        ):
+            await cover.force_close()
+
+        calls = _ha_calls(cover)
+        before = order["before"]
+        # Everything before the settle is a stop (turn_off) — no relay is
+        # energised yet.
+        assert before > 0
+        assert all(c.args[1] == "turn_off" for c in calls[:before])
+        # The close relay is energised only after the settle.
+        close_on = [
+            i
+            for i, c in enumerate(calls)
+            if c.args[1] == "turn_on" and c.args[2].get("entity_id") == "switch.close"
+        ]
+        assert close_on and close_on[0] >= before
         await _cancel_tasks(cover)
 
     @pytest.mark.asyncio
@@ -165,9 +208,13 @@ class TestForceOpen:
             await cover.async_close_cover()
         assert cover.travel_calc.travel_direction == TravelStatus.DIRECTION_DOWN
 
-        with patch.object(cover, "async_write_ha_state"):
+        settle = AsyncMock()
+        with patch.object(cover, "async_write_ha_state"), patch.object(
+            cover, "_direction_change_delay", new=settle
+        ):
             await cover.force_open()
 
+        settle.assert_awaited()  # settled before energising the open relay
         assert cover.travel_calc.travel_direction == TravelStatus.DIRECTION_UP
         assert cover.travel_calc._travel_to_position == 100
         assert cover.travel_calc._last_known_position == 0
@@ -428,13 +475,16 @@ class TestForceHoldPosition:
         cover.travel_calc.set_position(100)  # tail: raw tracker at the 100 seed
         assert cover.current_cover_position == 99  # but reported 99
 
-        with patch.object(cover, "async_write_ha_state"):
+        with patch.object(cover, "async_write_ha_state"), patch.object(
+            cover, "_direction_change_delay", new=AsyncMock()
+        ):
             await cover.async_set_cover_position(position=30)
 
         assert cover._force_target is None
         assert cover.travel_calc._travel_to_position == 30
         assert cover.travel_calc.travel_direction == TravelStatus.DIRECTION_DOWN
-        # Snapped to the reported 99 (not the raw 100 seed) before moving.
+        # Re-presented at the reported 99 (not the raw 100 seed) before moving,
+        # so the close runs from 99 → 30.
         assert cover.travel_calc._last_known_position == 99
         await _cancel_tasks(cover)
 
@@ -453,7 +503,9 @@ class TestForceHoldPosition:
         cover.travel_calc.set_position(20)
         assert cover.current_cover_position == 70
 
-        with patch.object(cover, "async_write_ha_state"):
+        with patch.object(cover, "async_write_ha_state"), patch.object(
+            cover, "_direction_change_delay", new=AsyncMock()
+        ):
             await cover.async_set_cover_position(position=30)
 
         # From reported 70 → 30 is a CLOSE; from the raw 20 it would (wrongly)
@@ -476,6 +528,111 @@ class TestForceHoldPosition:
             await cover.async_stop_cover()
         assert cover._force_target is None
         assert cover.current_cover_position == 70
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_interrupt_represents_force_as_in_progress_not_reached(
+        self, make_cover
+    ):
+        """The supersession step re-presents the tracker as an in-progress move
+        toward the force endpoint at the reported position — traveling, NOT
+        position-reached, force direction preserved. Keeping position_reached
+        False is what stops a stray in-flight auto_stop tick from the force drive
+        from firing endpoint handling in the middle of the new command."""
+        cover = _switch_cover(make_cover)
+        cover.travel_calc.set_position(50)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.force_open()  # seeds travel_calc 0 → 100, reported ~50
+
+        with patch.object(cover, "async_write_ha_state"):
+            cover._clear_force_hold()  # the supersession step
+
+        assert cover._force_target is None
+        assert cover.travel_calc.is_traveling()
+        assert not cover.position_reached()
+        assert cover.travel_calc.travel_direction == TravelStatus.DIRECTION_UP
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_stale_auto_stop_after_interrupt_is_noop(self, make_cover):
+        """A leftover auto_stop task from the force drive, running right after
+        the interrupt re-presents the move, must NOT stop the new move's motor —
+        the tracker is not position-reached, so auto_stop is a no-op. This is the
+        core of the "reacts weird / keeps moving with the relay already off"
+        report."""
+        cover = _switch_cover(make_cover)
+        cover.travel_calc.set_position(50)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.force_open()
+        with patch.object(cover, "async_write_ha_state"):
+            cover._clear_force_hold()
+        cover.hass.services.async_call.reset_mock()
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.auto_stop_if_necessary()  # the stale tick
+        assert cover.hass.services.async_call.call_count == 0  # no spurious stop
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_interrupt_reversal_stops_then_reverses(self, make_cover):
+        """A reversing interrupt runs the normal stop → settle → reverse path
+        (not a raw relay flip): the settle runs and the close relay ends on."""
+        cover = _switch_cover(make_cover)
+        cover.travel_calc.set_position(50)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.force_open()
+        cover.travel_calc.set_position(20)  # reported 70, was opening
+        settle = AsyncMock()
+        with patch.object(cover, "async_write_ha_state"), patch.object(
+            cover, "_direction_change_delay", new=settle
+        ):
+            await cover.async_set_cover_position(position=30)
+        settle.assert_awaited()  # settle-before-reverse actually ran
+        assert cover.travel_calc.travel_direction == TravelStatus.DIRECTION_DOWN
+        on_calls = [c for c in _ha_calls(cover) if c.args[1] == "turn_on"]
+        assert any(c.args[2].get("entity_id") == "switch.close" for c in on_calls)
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_interrupt_force_close_moves_from_reported(self, make_cover):
+        """Symmetric to the force_open interrupt: interrupting a force_close and
+        setting a higher position opens from the reported estimate, correct
+        direction."""
+        cover = _switch_cover(make_cover)
+        cover.travel_calc.set_position(50)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.force_close()  # seeds travel_calc 100 → 0
+        cover.travel_calc.set_position(80)  # raw 80 → reported max(1, 50+(80-100))=30
+        assert cover.current_cover_position == 30
+        with patch.object(cover, "async_write_ha_state"), patch.object(
+            cover, "_direction_change_delay", new=AsyncMock()
+        ):
+            await cover.async_set_cover_position(position=70)
+        assert cover.travel_calc.travel_direction == TravelStatus.DIRECTION_UP
+        assert cover.travel_calc._travel_to_position == 70
+        # Opens from ~30 (the reported estimate); allow a ±1 for the sub-second
+        # progress the still-moving tracker makes during the interrupt's awaits.
+        assert 29 <= cover.travel_calc._last_known_position <= 30
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_interrupt_same_direction_retargets_immediately(self, make_cover):
+        """Interrupting a force_open with a still-higher target keeps opening and
+        just retargets the tracker — no reversal, no settle — so it reacts
+        immediately (the motor is left running)."""
+        cover = _switch_cover(make_cover)
+        cover.travel_calc.set_position(30)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.force_open()  # start=30, seeds 0 → 100
+        cover.travel_calc.set_position(40)  # raw 40 → reported min(99, 30+40)=70
+        assert cover.current_cover_position == 70
+        settle = AsyncMock()
+        with patch.object(cover, "async_write_ha_state"), patch.object(
+            cover, "_direction_change_delay", new=settle
+        ):
+            await cover.async_set_cover_position(position=90)
+        settle.assert_not_awaited()  # same direction → no settle
+        assert cover.travel_calc.travel_direction == TravelStatus.DIRECTION_UP
+        assert cover.travel_calc._travel_to_position == 90
         await _cancel_tasks(cover)
 
     @pytest.mark.asyncio
