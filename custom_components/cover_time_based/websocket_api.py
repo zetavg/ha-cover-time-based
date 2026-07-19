@@ -12,6 +12,8 @@ from homeassistant.helpers import entity_registry as er
 
 from .calibration import CALIBRATABLE_ATTRIBUTES
 from .cover import (
+    CONF_ALWAYS_FORCE_CLOSE,
+    CONF_ALWAYS_FORCE_OPEN,
     CONF_ASSUMED_STATE,
     CONF_CLOSE_INCLUDES_TILT,
     CONF_CLOSE_SWITCH_ENTITY_ID,
@@ -46,6 +48,8 @@ from .cover import (
     CONTROL_MODE_TOGGLE,
     CONTROL_MODE_TOGGLE_OPPOSITE,
     CONTROL_MODE_WRAPPED,
+    DEFAULT_ALWAYS_FORCE_CLOSE,
+    DEFAULT_ALWAYS_FORCE_OPEN,
     DEFAULT_ASSUMED_STATE,
     DEFAULT_CLOSE_INCLUDES_TILT,
     DEFAULT_ENDPOINT_RUNON_TIME,
@@ -94,6 +98,8 @@ _FIELD_MAP = {
     "close_includes_tilt": CONF_CLOSE_INCLUDES_TILT,
     "assumed_state": CONF_ASSUMED_STATE,
     "wait_for_confirmation": CONF_WAIT_FOR_CONFIRMATION,
+    "always_force_open": CONF_ALWAYS_FORCE_OPEN,
+    "always_force_close": CONF_ALWAYS_FORCE_CLOSE,
 }
 
 
@@ -229,6 +235,12 @@ async def ws_get_config(
             "wait_for_confirmation": options.get(
                 CONF_WAIT_FOR_CONFIRMATION, DEFAULT_WAIT_FOR_CONFIRMATION
             ),
+            "always_force_open": options.get(
+                CONF_ALWAYS_FORCE_OPEN, DEFAULT_ALWAYS_FORCE_OPEN
+            ),
+            "always_force_close": options.get(
+                CONF_ALWAYS_FORCE_CLOSE, DEFAULT_ALWAYS_FORCE_CLOSE
+            ),
         },
     )
 
@@ -261,6 +273,8 @@ async def ws_get_config(
         vol.Optional("invert"): vol.Any(None, bool),
         vol.Optional("assumed_state"): vol.Any(None, bool),
         vol.Optional("wait_for_confirmation"): vol.Any(None, bool),
+        vol.Optional("always_force_open"): vol.Any(None, bool),
+        vol.Optional("always_force_close"): vol.Any(None, bool),
         vol.Optional("tilt_mode"): vol.In(
             [
                 "none",

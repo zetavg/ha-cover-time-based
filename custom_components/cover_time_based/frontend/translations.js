@@ -68,6 +68,12 @@ export const EN = {
   "wait_for_confirmation.label": "Wait for confirmation",
   "wait_for_confirmation.helper":
     "When off (default), the open/close relay commands are fire-and-forget — fine for wired or Zigbee relays, whose commands complete in milliseconds. Turn this on for relays that confirm state asynchronously over a slow or unreliable connection (e.g. a SwitchBot Bot over Bluetooth), so travel timing starts only once the relay actually confirms it switched — otherwise the timer can start before the motor has actually moved.",
+  "always_force_open.label": "Always force open",
+  "always_force_open.helper":
+    "When on, opening the cover (or setting its position to 100%) always runs a full-time drive to the top — the same guaranteed drive as the force_open service — instead of a shorter move sized off the tracked position. Use it for hardware that must physically seat against the top stop every time. While it runs, the reported position holds at 99% until the drive (including its endpoint run-on) finishes, then snaps to 100%. Off by default.",
+  "always_force_close.label": "Always force close",
+  "always_force_close.helper":
+    "When on, closing the cover (or setting its position to 0%) always runs a full-time drive to the bottom — the same guaranteed drive as the force_close service — instead of a shorter move sized off the tracked position. Use it for hardware that must physically seat against the bottom stop every time. While it runs, the reported position holds at 1% (still shown as open) until the drive finishes, then snaps to closed. Off by default.",
   "more_info": "More info",
   "timing.attribute_header": "Attribute",
   "timing.travel_attribute_header": "Travel Attribute",
@@ -196,6 +202,12 @@ export const TRANSLATIONS = {
     "wait_for_confirmation.label": "Aguardar confirmação",
     "wait_for_confirmation.helper":
       "Quando desativado (padrão), os comandos do relé de abrir/fechar são enviados sem aguardar confirmação — adequado para relés com fio ou Zigbee, cujos comandos são concluídos em milissegundos. Ative esta opção para relés que confirmam o estado de forma assíncrona através de uma ligação lenta ou pouco fiável (por exemplo, um SwitchBot Bot via Bluetooth), para que a contagem do tempo de percurso só comece quando o relé confirmar realmente a mudança de estado — caso contrário, o temporizador pode começar antes de o motor se ter movido de facto.",
+    "always_force_open.label": "Forçar sempre a abertura",
+    "always_force_open.helper":
+      "Quando ativado, abrir a cobertura (ou defini-la para 100%) executa sempre um percurso completo até ao topo — o mesmo percurso garantido do serviço force_open — em vez de um movimento mais curto dimensionado pela posição registada. Use para hardware que tem de encostar fisicamente ao batente superior de cada vez. Enquanto decorre, a posição reportada mantém-se em 99% até o percurso (incluindo o tempo extra no extremo) terminar e depois salta para 100%. Desativado por padrão.",
+    "always_force_close.label": "Forçar sempre o fecho",
+    "always_force_close.helper":
+      "Quando ativado, fechar a cobertura (ou defini-la para 0%) executa sempre um percurso completo até ao fundo — o mesmo percurso garantido do serviço force_close — em vez de um movimento mais curto dimensionado pela posição registada. Use para hardware que tem de encostar fisicamente ao batente inferior de cada vez. Enquanto decorre, a posição reportada mantém-se em 1% (ainda apresentada como aberta) até o percurso terminar e depois passa a fechada. Desativado por padrão.",
     "more_info": "Mais informação",
     "timing.attribute_header": "Atributo",
     "timing.travel_attribute_header": "Atributo",
@@ -321,6 +333,12 @@ export const TRANSLATIONS = {
     "wait_for_confirmation.label": "Czekaj na potwierdzenie",
     "wait_for_confirmation.helper":
       "Gdy wyłączone (domyślnie), polecenia przekaźnika otwórz/zamknij są wysyłane bez oczekiwania na potwierdzenie — odpowiednie dla przekaźników przewodowych lub Zigbee, których polecenia kończą się w ciągu milisekund. Włącz tę opcję dla przekaźników, które potwierdzają stan asynchronicznie przez wolne lub niestabilne połączenie (np. SwitchBot Bot przez Bluetooth), aby odliczanie czasu przejazdu rozpoczynało się dopiero, gdy przekaźnik faktycznie potwierdzi przełączenie — w przeciwnym razie licznik czasu może się rozpocząć, zanim silnik faktycznie się poruszył.",
+    "always_force_open.label": "Zawsze wymuszaj otwieranie",
+    "always_force_open.helper":
+      "Gdy włączone, otwieranie rolety (lub ustawienie jej pozycji na 100%) zawsze wykonuje pełny przejazd do góry — ten sam gwarantowany przejazd co usługa force_open — zamiast krótszego ruchu dobranego na podstawie śledzonej pozycji. Użyj dla sprzętu, który za każdym razem musi fizycznie dobić do górnego ogranicznika. W trakcie działania zgłaszana pozycja pozostaje na 99% do zakończenia przejazdu (wraz z dobiegiem na krańcu), a następnie skacze do 100%. Domyślnie wyłączone.",
+    "always_force_close.label": "Zawsze wymuszaj zamykanie",
+    "always_force_close.helper":
+      "Gdy włączone, zamykanie rolety (lub ustawienie jej pozycji na 0%) zawsze wykonuje pełny przejazd do dołu — ten sam gwarantowany przejazd co usługa force_close — zamiast krótszego ruchu dobranego na podstawie śledzonej pozycji. Użyj dla sprzętu, który za każdym razem musi fizycznie dobić do dolnego ogranicznika. W trakcie działania zgłaszana pozycja pozostaje na 1% (nadal pokazywana jako otwarta) do zakończenia przejazdu, a następnie przechodzi w stan zamknięty. Domyślnie wyłączone.",
     "more_info": "Więcej informacji",
     "timing.attribute_header": "Atrybut",
     "timing.travel_attribute_header": "Atrybut",

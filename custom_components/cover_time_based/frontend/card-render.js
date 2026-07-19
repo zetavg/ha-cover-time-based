@@ -265,6 +265,20 @@ export function renderInputEntities(card, c) {
           c.assumed_state !== false,
           (e) => card._updateLocal({ assumed_state: e.target.checked }),
         )}
+        ${renderToggleWithHelp(
+          card,
+          "always_force_open.label",
+          "always_force_open.helper",
+          !!c.always_force_open,
+          (e) => card._updateLocal({ always_force_open: e.target.checked }),
+        )}
+        ${renderToggleWithHelp(
+          card,
+          "always_force_close.label",
+          "always_force_close.helper",
+          !!c.always_force_close,
+          (e) => card._updateLocal({ always_force_close: e.target.checked }),
+        )}
       </div>
     `;
   }
@@ -334,6 +348,20 @@ export function renderInputEntities(card, c) {
         "assumed_state.helper",
         c.assumed_state !== false,
         (e) => card._updateLocal({ assumed_state: e.target.checked }),
+      )}
+      ${renderToggleWithHelp(
+        card,
+        "always_force_open.label",
+        "always_force_open.helper",
+        !!c.always_force_open,
+        (e) => card._updateLocal({ always_force_open: e.target.checked }),
+      )}
+      ${renderToggleWithHelp(
+        card,
+        "always_force_close.label",
+        "always_force_close.helper",
+        !!c.always_force_close,
+        (e) => card._updateLocal({ always_force_close: e.target.checked }),
       )}
     </div>
   `;

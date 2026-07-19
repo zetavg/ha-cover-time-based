@@ -163,6 +163,12 @@ Turning it on also corrects the position recorded at the *end* of a move, not ju
 
 Available for every device type. A time-based cover calculates its position from travel time without feedback, so by default it reports an _assumed_ state and Home Assistant keeps both the open and close buttons active at all times. Turn **Assumed state** off if you trust the time-based calculation and want the UI to behave like a position-aware cover — greying out actions that can't apply (for example the close button once the cover is already fully closed). Leave it on if the calculation can drift (motor slip, manual operation, power loss mid-travel), since the always-active buttons let you re-issue a command to re-converge.
 
+### Always force open / Always force close
+
+Available for every device type; off by default and independent per direction. Normally a full open/close is sized off the tracked position — efficient, but it trusts that tracking (and no-ops if the tracker already believes the cover is at the target). Turn **Always force open** on to route _every_ full-open command — the **Open** button, `open_cover`, and `set_cover_position` to 100 — through [`force_open`](#cover_time_basedforce_close--cover_time_basedforce_open), so it always does the guaranteed full-time drive regardless of the tracked position. **Always force close** does the same for every full-close (the **Close** button, `close_cover`, and `set_cover_position` to 0) via `force_close`.
+
+Use these for hardware that must physically seat against its hard stop on every full open/close — the same guarantee as calling the force services by hand, but automatic, so ordinary dashboard buttons and automations get it too. Everything from the force services applies, including the held position (99%/1% until the drive finishes). Mid-position moves (e.g. set to 50%) are unaffected, and an externally-triggered move (a wall switch wired to the relay) keeps the normal tracking path — the integration only forces commands it drives itself.
+
 ## Tilt Mode
 
 The **Tilt Mode** setting controls how tilt and travel interact:

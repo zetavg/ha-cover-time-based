@@ -32,6 +32,8 @@ from custom_components.cover_time_based.cover import (
     _create_cover_from_options,
 )
 from custom_components.cover_time_based.const import (
+    CONF_ALWAYS_FORCE_CLOSE,
+    CONF_ALWAYS_FORCE_OPEN,
     CONF_CLOSE_INCLUDES_TILT,
     CONF_FORCE_TIME_BASED_POSITION,
     CONF_IGNORE_REPORTED_POSITION,
@@ -110,6 +112,8 @@ def make_cover(make_hass, _mock_position_store):
         force_time_based_position=None,
         reports_command_not_endpoint=None,
         wait_for_confirmation=None,
+        always_force_open=None,
+        always_force_close=None,
     ):
         if cover_entity_id is not None:
             options = {
@@ -173,6 +177,10 @@ def make_cover(make_hass, _mock_position_store):
             options[CONF_REPORTS_COMMAND_NOT_ENDPOINT] = reports_command_not_endpoint
         if wait_for_confirmation is not None:
             options[CONF_WAIT_FOR_CONFIRMATION] = wait_for_confirmation
+        if always_force_open is not None:
+            options[CONF_ALWAYS_FORCE_OPEN] = always_force_open
+        if always_force_close is not None:
+            options[CONF_ALWAYS_FORCE_CLOSE] = always_force_close
 
         cover = _create_cover_from_options(
             options,

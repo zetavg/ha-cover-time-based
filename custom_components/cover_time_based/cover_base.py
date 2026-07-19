@@ -78,10 +78,17 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         tilt_mode_str="none",
         close_includes_tilt=True,
         assumed_state=True,
+        always_force_open=False,
+        always_force_close=False,
     ):
         """Initialize the cover."""
         self._unique_id = device_id
         self._assumed_state = assumed_state
+        # Route every full-open/full-close through force_open/force_close (see
+        # const.py). Independent per direction so one can be forced without the
+        # other.
+        self._always_force_open = always_force_open
+        self._always_force_close = always_force_close
 
         self._tilt_strategy = tilt_strategy
         # Keep the raw configured mode so calibration can still pick the right
@@ -447,6 +454,22 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
     async def async_close_cover(self, **kwargs):
         """Close the cover fully.
 
+        When the always-force-close option is set (see const.py) a full close
+        is routed through force_close, so it always does the guaranteed
+        full-time drive rather than a tracker-sized move. force_close calls
+        _async_close_cover_impl directly, so this never recurses; external
+        triggers keep the normal tracking-only path (the integration must not
+        drive the relay for a move that originated at the hardware).
+        """
+        if self._always_force_close and not self._triggered_externally:
+            self._log("async_close_cover :: always-force-close → force_close")
+            await self.force_close()
+            return
+        await self._async_close_cover_impl(**kwargs)
+
+    async def _async_close_cover_impl(self, **kwargs):
+        """Close the cover fully.
+
         Travel is moved to 0 unless already settled there (no resync motor
         pulse — matches HA convention that close_cover re-applied is a no-op).
 
@@ -516,6 +539,17 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
                 self._tilt_restore_target = 0
 
     async def async_open_cover(self, **kwargs):
+        """Open the cover fully — routing to force_open when the always-force
+        option is set (see const.py), the open-direction mirror of
+        async_close_cover. force_open calls _async_open_cover_impl directly so
+        this never recurses; external triggers keep the normal tracking path."""
+        if self._always_force_open and not self._triggered_externally:
+            self._log("async_open_cover :: always-force-open → force_open")
+            await self.force_open()
+            return
+        await self._async_open_cover_impl(**kwargs)
+
+    async def _async_open_cover_impl(self, **kwargs):
         """Open the cover fully.
 
         In-motion UI click stops the cover. Reversing direction requires a
@@ -564,10 +598,12 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         (including its endpoint tail) actually completes — see force_open. The
         force target is set *after* delegating so async_close_cover's own
         position/reversal logic runs unheld; the hold then engages for the drive
-        the auto-updater is about to animate.
+        the auto-updater is about to animate. Delegates to the close *impl*, not
+        the public close_cover, so the always-force-close routing that calls
+        here can't recurse back into force_close.
         """
         self.travel_calc.clear_position()
-        await self.async_close_cover()
+        await self._async_close_cover_impl()
         self._force_target = 0
         self.async_write_ha_state()
 
@@ -582,10 +618,12 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         truly done rather than when the travel timer first elapses. A plain
         open_cover is unchanged (it still reports 100% as soon as the timer
         elapses); the hold is a force-move-only behaviour, kept distinct from
-        the endpoint run-on (which is invisible on ordinary moves).
+        the endpoint run-on (which is invisible on ordinary moves). Delegates to
+        the open *impl* so the always-force-open routing can't recurse — see
+        force_close.
         """
         self.travel_calc.clear_position()
-        await self.async_open_cover()
+        await self._async_open_cover_impl()
         self._force_target = 100
         self.async_write_ha_state()
 
@@ -981,6 +1019,20 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
 
     async def set_position(self, position):
         """Move cover to a designated position."""
+        # A set-position to an endpoint is a full-open/close, so honour the
+        # always-force options here too (see const.py): 100 → force_open,
+        # 0 → force_close. Guarded to genuine (non-external) commands, matching
+        # the open/close routers. force_open/force_close drive via the move
+        # impls, not set_position, so this never recurses.
+        if not self._triggered_externally:
+            if position == 100 and self._always_force_open:
+                self._log("set_position :: always-force-open → force_open")
+                await self.force_open()
+                return
+            if position == 0 and self._always_force_close:
+                self._log("set_position :: always-force-close → force_close")
+                await self.force_close()
+                return
         self._self_initiated_movement = not self._triggered_externally
         self._clear_force_hold()
         await self._abandon_active_lifecycle()

@@ -31,6 +31,18 @@ DEFAULT_INVERT = False
 CONF_ASSUMED_STATE = "assumed_state"
 DEFAULT_ASSUMED_STATE = True
 
+# When on, every full-open command (open_cover, or set_cover_position to 100)
+# is routed through force_open, and likewise every full-close (close_cover, or
+# set_cover_position to 0) through force_close — so reaching an endpoint always
+# does the guaranteed full-time drive regardless of the tracked position,
+# rather than an efficient move that trusts (or no-ops on) the tracker. For
+# hardware where a full open/close must physically seat against the hard stop
+# every time. Off by default; independent per direction. See force_open.
+CONF_ALWAYS_FORCE_OPEN = "always_force_open"
+DEFAULT_ALWAYS_FORCE_OPEN = False
+CONF_ALWAYS_FORCE_CLOSE = "always_force_close"
+DEFAULT_ALWAYS_FORCE_CLOSE = False
+
 # Toggle mode only. When True (default) the relay is trusted to report its own
 # OFF, so a relay still reporting ON is driven OFF first to force a clean edge.
 # When False (hardware-managed pulse modules that self-release but never report

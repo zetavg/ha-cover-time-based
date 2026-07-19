@@ -281,6 +281,115 @@ class TestForceHoldPosition:
         await _cancel_tasks(cover)
 
 
+class TestAlwaysForce:
+    """The always_force_open / always_force_close options route every full
+    open/close (open_cover, close_cover, and set_cover_position to 100/0)
+    through force_open/force_close, so reaching an endpoint always does the
+    guaranteed full-time drive. Off by default; guarded to non-external
+    commands; force_open/force_close call the move impls, so no recursion."""
+
+    @pytest.mark.asyncio
+    async def test_open_cover_routes_to_force_open(self, make_cover):
+        """open_cover with always_force_open drives the full distance from the
+        assumed opposite endpoint (like force_open), not a top-up from the
+        tracked position, and engages the force hold."""
+        cover = _switch_cover(make_cover, always_force_open=True)
+        cover.travel_calc.set_position(95)  # tracker says nearly open
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.async_open_cover()
+        assert cover.travel_calc._last_known_position == 0  # cleared → full drive
+        assert cover.travel_calc._travel_to_position == 100
+        assert cover.travel_calc.travel_direction == TravelStatus.DIRECTION_UP
+        assert cover._force_target == 100  # hold engaged
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_close_cover_routes_to_force_close(self, make_cover):
+        cover = _switch_cover(make_cover, always_force_close=True)
+        cover.travel_calc.set_position(5)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.async_close_cover()
+        assert cover.travel_calc._last_known_position == 100
+        assert cover.travel_calc._travel_to_position == 0
+        assert cover.travel_calc.travel_direction == TravelStatus.DIRECTION_DOWN
+        assert cover._force_target == 0
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_set_position_100_routes_to_force_open(self, make_cover):
+        cover = _switch_cover(make_cover, always_force_open=True)
+        cover.travel_calc.set_position(95)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.async_set_cover_position(position=100)
+        assert cover.travel_calc._last_known_position == 0
+        assert cover.travel_calc._travel_to_position == 100
+        assert cover._force_target == 100
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_set_position_0_routes_to_force_close(self, make_cover):
+        cover = _switch_cover(make_cover, always_force_close=True)
+        cover.travel_calc.set_position(5)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.async_set_cover_position(position=0)
+        assert cover.travel_calc._last_known_position == 100
+        assert cover.travel_calc._travel_to_position == 0
+        assert cover._force_target == 0
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_off_by_default_open_is_not_forced(self, make_cover):
+        """With the option off (default) a plain open is a normal top-up from
+        the tracked position -- not cleared, no force hold."""
+        cover = _switch_cover(make_cover)
+        cover.travel_calc.set_position(95)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.async_open_cover()
+        assert cover.travel_calc._last_known_position == 95  # not cleared
+        assert cover._force_target is None
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_mid_position_set_is_not_forced(self, make_cover):
+        """The routing is endpoint-only: a set to 50 is unaffected even with
+        both options on."""
+        cover = _switch_cover(
+            make_cover, always_force_open=True, always_force_close=True
+        )
+        cover.travel_calc.set_position(10)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.async_set_cover_position(position=50)
+        assert cover._force_target is None
+        assert cover.travel_calc._travel_to_position == 50
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_external_open_is_not_forced(self, make_cover):
+        """An externally-triggered open (wall switch) keeps the normal
+        tracking path -- the integration must not impose a driven full-time
+        force on a move that originated at the hardware."""
+        cover = _switch_cover(make_cover, always_force_open=True)
+        cover.travel_calc.set_position(95)
+        cover._triggered_externally = True
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.async_open_cover()
+        cover._triggered_externally = False
+        assert cover._force_target is None  # force not invoked
+        assert cover.travel_calc._last_known_position == 95  # not cleared
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_force_open_does_not_recurse(self, make_cover):
+        """force_open with always_force_open on terminates (it drives via the
+        open impl, not the public open_cover the option reroutes)."""
+        cover = _switch_cover(make_cover, always_force_open=True)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.force_open()  # would hang if it recursed
+        assert cover._force_target == 100
+        assert cover.travel_calc._travel_to_position == 100
+        await _cancel_tasks(cover)
+
+
 class TestForceCloseOpenOtherModes:
     """The full-drive behavior isn't switch-mode-specific -- it's driven by
     clearing the tracker before delegating to the normal close/open path,

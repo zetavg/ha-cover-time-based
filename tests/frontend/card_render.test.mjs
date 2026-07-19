@@ -349,12 +349,13 @@ test("wrapped mode renders cover entity-picker (with includeDomains cover)", asy
   expect(coverPicker).not.toBeUndefined();
 });
 
-test("wrapped mode renders ha-switch toggles (ignore-reported-position, force-time-based, reports-command-not-endpoint, invert, assumed-state)", async () => {
+test("wrapped mode renders ha-switch toggles (ignore-reported-position, force-time-based, reports-command-not-endpoint, invert, assumed-state, always-force-open, always-force-close)", async () => {
   card = await mountCard(makeHass(), { selectedEntity: "cover.x", config: wrappedCfg(), activeTab: "device" });
   const toggles = card.shadowRoot.querySelectorAll("ha-switch.toggle-switch");
-  // Exactly 5 toggles: ignore_reported_position, force_time_based_position,
-  // reports_command_not_endpoint, invert, assumed_state
-  expect(toggles.length).toBe(5);
+  // Exactly 7 toggles: ignore_reported_position, force_time_based_position,
+  // reports_command_not_endpoint, invert, assumed_state, always_force_open,
+  // always_force_close
+  expect(toggles.length).toBe(7);
 });
 
 test("wrapped mode: toggling reports-command-not-endpoint calls _updateLocal", async () => {
@@ -411,8 +412,24 @@ test("wrapped mode has no .entity-grid", async () => {
 test("switch mode shows assumed-state toggle", async () => {
   card = await mountCard(makeHass(), { selectedEntity: "cover.x", config: switchCfg(), activeTab: "device" });
   const toggles = card.shadowRoot.querySelectorAll("ha-switch.toggle-switch");
-  // Exactly 2 toggles: wait_for_confirmation and assumed-state
-  expect(toggles.length).toBe(2);
+  // Exactly 4 toggles: wait_for_confirmation, assumed_state,
+  // always_force_open, always_force_close
+  expect(toggles.length).toBe(4);
+});
+
+test("switch mode: toggling always-force-open / -close calls _updateLocal", async () => {
+  card = await mountCard(makeHass(), { selectedEntity: "cover.x", config: switchCfg(), activeTab: "device" });
+  const captured = [];
+  card._updateLocal = (u) => captured.push(u);
+  // Order in the switch branch: [0] wait_for_confirmation, [1] assumed_state,
+  // [2] always_force_open, [3] always_force_close.
+  const toggles = card.shadowRoot.querySelectorAll("ha-switch.toggle-switch");
+  toggles[2].checked = true;
+  toggles[2].dispatchEvent(new Event("change"));
+  toggles[3].checked = true;
+  toggles[3].dispatchEvent(new Event("change"));
+  expect(captured).toContainEqual({ always_force_open: true });
+  expect(captured).toContainEqual({ always_force_close: true });
 });
 
 // ---------------------------------------------------------------------------

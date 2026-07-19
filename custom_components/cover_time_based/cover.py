@@ -25,6 +25,8 @@ from .calibration import (
     SERVICE_STOP_CALIBRATION,
 )
 from .const import (
+    CONF_ALWAYS_FORCE_CLOSE,
+    CONF_ALWAYS_FORCE_OPEN,
     CONF_ASSUMED_STATE,
     CONF_CLOSE_INCLUDES_TILT,
     CONF_ENDPOINT_RUNON_TIME,
@@ -43,6 +45,8 @@ from .const import (
     CONF_TRAVEL_TIME_CLOSE,
     CONF_TRAVEL_TIME_OPEN,
     CONF_WAIT_FOR_CONFIRMATION,
+    DEFAULT_ALWAYS_FORCE_CLOSE,
+    DEFAULT_ALWAYS_FORCE_OPEN,
     DEFAULT_ASSUMED_STATE,
     DEFAULT_CLOSE_INCLUDES_TILT,
     DEFAULT_ENDPOINT_RUNON_TIME,
@@ -346,6 +350,12 @@ def _create_cover_from_options(options, device_id="", name=""):
             CONF_CLOSE_INCLUDES_TILT, DEFAULT_CLOSE_INCLUDES_TILT
         ),
         assumed_state=options.get(CONF_ASSUMED_STATE, DEFAULT_ASSUMED_STATE),
+        always_force_open=options.get(
+            CONF_ALWAYS_FORCE_OPEN, DEFAULT_ALWAYS_FORCE_OPEN
+        ),
+        always_force_close=options.get(
+            CONF_ALWAYS_FORCE_CLOSE, DEFAULT_ALWAYS_FORCE_CLOSE
+        ),
     )
 
     if control_mode == CONTROL_MODE_WRAPPED:
