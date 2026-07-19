@@ -280,6 +280,218 @@ class TestForceHoldPosition:
         assert cover._force_target is None
         await _cancel_tasks(cover)
 
+    @pytest.mark.asyncio
+    async def test_force_open_reports_opening_through_the_hold(self, make_cover):
+        """State stays 'opening' for the whole force op -- including the endpoint
+        tail where travel_calc has stopped -- then reverts once released."""
+        cover = _switch_cover(make_cover)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.force_open()
+        # Endpoint tail: tracker frozen at 100 (not traveling), hold still active.
+        cover.travel_calc.set_position(100)
+        assert cover.is_opening is True
+        assert cover.is_closing is False
+        # Released → reverts to real motion (tracker stopped ⇒ not opening).
+        with patch.object(cover, "async_write_ha_state"):
+            cover._finish_force_if_active()
+        assert cover.is_opening is False
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_force_close_reports_closing_through_the_hold(self, make_cover):
+        cover = _switch_cover(make_cover)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.force_close()
+        cover.travel_calc.set_position(0)
+        assert cover.is_closing is True
+        assert cover.is_opening is False
+        with patch.object(cover, "async_write_ha_state"):
+            cover._finish_force_if_active()
+        assert cover.is_closing is False
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_hold_direction_does_not_leak_into_movement_decisions(
+        self, make_cover
+    ):
+        """The force direction is a *reporting* override only: the travel-axis
+        helper the in-motion/reversal checks use keeps following real motion, so
+        during the tail is_opening is True while _travel_axis_opening is not."""
+        cover = _switch_cover(make_cover)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.force_open()
+        cover.travel_calc.set_position(100)  # tail: tracker stopped
+        assert cover.is_opening is True  # reported "opening"
+        assert cover._travel_axis_opening() is False  # but not for decisions
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_force_close_animates_from_current_not_from_100(self, make_cover):
+        """A force_close from 50% must report starting at ~50% and animate down,
+        not jump to 100% (the assumed opposite endpoint the full-time drive is
+        seeded from). It reaches the 1% hold at the real (proportional) time and
+        stays there through the over-drive, then snaps to 0."""
+        cover = _switch_cover(make_cover)
+        cover.travel_calc.set_position(50)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.force_close()
+        assert cover._force_target == 0
+        assert cover._force_start_pos == 50
+
+        # Drive seeds travel_calc at 100, but the report starts at the current 50.
+        cover.travel_calc.set_position(100)
+        assert cover.current_cover_position == 50
+        # Tracker moved 25 from its seed → reported 25 (physical estimate).
+        cover.travel_calc.set_position(75)
+        assert cover.current_cover_position == 25
+        # Physical close done (tracker moved the full 50) → held at 1%.
+        cover.travel_calc.set_position(50)
+        assert cover.current_cover_position == 1
+        # Endpoint tail: tracker frozen at 0 through the over-drive, still held.
+        cover.travel_calc.set_position(0)
+        assert cover.current_cover_position == 1
+        # Released → snaps to 0.
+        with patch.object(cover, "async_write_ha_state"):
+            cover._finish_force_if_active()
+        assert cover.current_cover_position == 0
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_force_open_animates_from_current_not_from_0(self, make_cover):
+        """Mirror of the close case: force_open from 50% reports from ~50% up to
+        the 99% hold, not a jump down to 0%."""
+        cover = _switch_cover(make_cover)
+        cover.travel_calc.set_position(50)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.force_open()
+        assert cover._force_start_pos == 50
+
+        cover.travel_calc.set_position(0)
+        assert cover.current_cover_position == 50
+        cover.travel_calc.set_position(25)
+        assert cover.current_cover_position == 75
+        cover.travel_calc.set_position(50)  # physical open done
+        assert cover.current_cover_position == 99
+        cover.travel_calc.set_position(100)  # endpoint tail, still held
+        assert cover.current_cover_position == 99
+        with patch.object(cover, "async_write_ha_state"):
+            cover._finish_force_if_active()
+        assert cover.current_cover_position == 100
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_force_close_setup_never_flashes_100(self, make_cover):
+        """Every HA state write during force_close setup must already report the
+        remapped position, not the assumed-100 seed the drive is started from —
+        otherwise the UI flashes to 100% before animating down."""
+        cover = _switch_cover(make_cover)
+        cover.travel_calc.set_position(50)
+        seen = []
+        with patch.object(
+            cover,
+            "async_write_ha_state",
+            side_effect=lambda *a, **k: seen.append(cover.current_cover_position),
+        ):
+            await cover.force_close()
+        reported = [p for p in seen if p is not None]
+        assert reported, "expected at least one state write during setup"
+        assert 100 not in seen
+        assert max(reported) <= 50  # never above the 50% start
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_force_open_setup_never_flashes_0(self, make_cover):
+        """Mirror: force_open setup must not flash the assumed-0 seed."""
+        cover = _switch_cover(make_cover)
+        cover.travel_calc.set_position(50)
+        seen = []
+        with patch.object(
+            cover,
+            "async_write_ha_state",
+            side_effect=lambda *a, **k: seen.append(cover.current_cover_position),
+        ):
+            await cover.force_open()
+        reported = [p for p in seen if p is not None]
+        assert reported
+        assert min(reported) >= 50  # never below the 50% start
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_set_position_during_force_hold_moves_from_reported(self, make_cover):
+        """Interrupting a force_open sitting at 99% with 'close to 30%' must
+        close from the *reported* ~99%, not the raw assume-0 seed. Reproduces
+        the "send close-to-30% while waiting at 99%, things get weird" report."""
+        cover = _switch_cover(make_cover)
+        cover.travel_calc.set_position(50)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.force_open()
+        cover.travel_calc.set_position(100)  # tail: raw tracker at the 100 seed
+        assert cover.current_cover_position == 99  # but reported 99
+
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.async_set_cover_position(position=30)
+
+        assert cover._force_target is None
+        assert cover.travel_calc._travel_to_position == 30
+        assert cover.travel_calc.travel_direction == TravelStatus.DIRECTION_DOWN
+        # Snapped to the reported 99 (not the raw 100 seed) before moving.
+        assert cover.travel_calc._last_known_position == 99
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_set_position_mid_force_drive_uses_reported_direction(
+        self, make_cover
+    ):
+        """The severe case: mid-drive the raw tracker lags far behind the
+        reported position, so without the snap a 'go to 30%' would read the raw
+        seed and move the WRONG way. It must close from the reported position."""
+        cover = _switch_cover(make_cover)
+        cover.travel_calc.set_position(50)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.force_open()
+        # Mid-drive: raw tracker at 20 (assume-0 seed animating up), reported 70.
+        cover.travel_calc.set_position(20)
+        assert cover.current_cover_position == 70
+
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.async_set_cover_position(position=30)
+
+        # From reported 70 → 30 is a CLOSE; from the raw 20 it would (wrongly)
+        # have been an OPEN.
+        assert cover.travel_calc.travel_direction == TravelStatus.DIRECTION_DOWN
+        assert cover.travel_calc._travel_to_position == 30
+        assert cover.travel_calc._last_known_position == 70
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_stop_during_force_hold_snaps_to_reported(self, make_cover):
+        """A plain stop during a force hold leaves the tracker at the reported
+        estimate, not the raw seed."""
+        cover = _switch_cover(make_cover)
+        cover.travel_calc.set_position(50)
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.force_open()
+        cover.travel_calc.set_position(20)  # reported 70
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.async_stop_cover()
+        assert cover._force_target is None
+        assert cover.current_cover_position == 70
+        await _cancel_tasks(cover)
+
+    @pytest.mark.asyncio
+    async def test_force_from_unknown_position_keeps_full_sweep(self, make_cover):
+        """With no known start (fresh/unknown tracker) the report falls back to
+        the assumed opposite endpoint — the original full-sweep animation."""
+        cover = _switch_cover(make_cover)  # travel_calc starts unknown
+        with patch.object(cover, "async_write_ha_state"):
+            await cover.force_close()
+        assert cover._force_start_pos is None
+        cover.travel_calc.set_position(100)
+        assert cover.current_cover_position == 100  # full sweep from 100
+        cover.travel_calc.set_position(1)
+        assert cover.current_cover_position == 1
+        await _cancel_tasks(cover)
+
 
 class TestAlwaysForce:
     """The always_force_open / always_force_close options route every full

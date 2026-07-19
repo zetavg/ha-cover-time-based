@@ -125,6 +125,17 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         # endpoint only once the whole guaranteed drive (including its endpoint
         # tail) completes. See force_open / _finish_force_if_active.
         self._force_target: int | None = None
+        # Position the tracker held when the active force move started, so the
+        # reported position can animate from *there* down/up to the held 1%/99%
+        # rather than jumping to the assumed opposite endpoint the guaranteed
+        # full-time drive is seeded from. None when no force move is in flight
+        # (or the start was unknown). See _apply_force_hold.
+        self._force_start_pos: int | None = None
+        # True only while force_open/force_close is seeding its own drive through
+        # the move impl. The impl calls _clear_force_hold (to snap a *superseded*
+        # force), which would otherwise wipe the target this force just set;
+        # the flag makes that call a no-op during setup. See _clear_force_hold.
+        self._force_setup: bool = False
         # Drives the post-travel tilt phase via _start_tilt_restore (consumed
         # by the auto-updater when travel reaches endpoint). Set by:
         #   - _plan_tilt_for_travel (mid-position moves: restore prior tilt;
@@ -326,16 +337,35 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         return self._apply_force_hold(self.travel_calc.current_position())
 
     def _apply_force_hold(self, position: int | None) -> int | None:
-        """Hold a reported position one step short of the endpoint during a
-        force_open/force_close, so "fully open/closed" is only reported once the
-        whole guaranteed drive (including its endpoint tail) has finished, not
-        the instant the travel timer elapses. A no-op outside a force move (and
-        for a None position). See force_open / _finish_force_if_active."""
+        """Map the tracker's position to what a force_open/force_close reports.
+
+        The guaranteed full-time drive seeds ``travel_calc`` at the *assumed
+        opposite endpoint* (100 for a close, 0 for an open) so the motor runs the
+        full configured time no matter where the cover really was. Reporting that
+        seed directly would jump the position to that endpoint (e.g. a
+        force_close from 50% would flash to 100% before animating down). Instead,
+        offset the tracker's progress by the real starting position so the
+        reported value animates from where the cover was, at true speed, to the
+        held value one step short of the target — 99% for an open, 1% for a close
+        — then stays there through the endpoint tail until the drive finishes and
+        _finish_force_if_active releases the hold (snapping to 100/0).
+
+        A no-op outside a force move (and for a None position). When the start
+        was unknown, ``_force_start_pos`` falls back to the assumed opposite
+        endpoint, reproducing the original full-sweep animation.
+        """
         if self._force_target is None or position is None:
             return position
+        opposite = 0 if self._force_target == 100 else 100
+        start = self._force_start_pos
+        if start is None:
+            start = opposite
+        # travel_calc has moved (position - opposite) from its seed; the physical
+        # cover has moved the same amount from ``start``.
+        reported = start + (position - opposite)
         if self._force_target == 100:
-            return min(position, 99)
-        return max(position, 1)  # force_target == 0
+            return min(99, reported)
+        return max(1, reported)  # force_target == 0
 
     @property
     def current_cover_tilt_position(self) -> int | None:
@@ -346,7 +376,32 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
 
     @property
     def is_opening(self):
-        """Return if the cover is opening or not."""
+        """Return if the cover is opening or not.
+
+        A force move reports its direction for the whole operation — through the
+        drive *and* its endpoint tail (the run-on hold at 99/1) — until the hold
+        is released, so the state stays "opening"/"closing" until the guaranteed
+        drive genuinely finishes rather than flipping to idle the instant the
+        travel timer elapses. See force_open / _finish_force_if_active. Movement
+        decisions must NOT use this force-aware view: they key off the real
+        calculator motion via _travel_axis_opening → _travel_or_tilt_opening.
+        """
+        if self._force_target is not None:
+            return self._force_target == 100
+        return self._travel_or_tilt_opening()
+
+    @property
+    def is_closing(self):
+        """Return if the cover is closing or not. See is_opening."""
+        if self._force_target is not None:
+            return self._force_target == 0
+        return self._travel_or_tilt_closing()
+
+    def _travel_or_tilt_opening(self) -> bool:
+        """Travel or shared-motor tilt moving open (UP), from the calculators
+        alone. The force-independent basis for both is_opening (state reporting)
+        and the travel-axis movement checks, so a force move's direction
+        override never leaks into a movement decision."""
         return (
             self.travel_calc.is_traveling()
             and self.travel_calc.travel_direction == TravelStatus.DIRECTION_UP
@@ -356,9 +411,9 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
             and self.tilt_calc.travel_direction == TravelStatus.DIRECTION_UP
         )
 
-    @property
-    def is_closing(self):
-        """Return if the cover is closing or not."""
+    def _travel_or_tilt_closing(self) -> bool:
+        """Travel or shared-motor tilt moving closed (DOWN). See
+        _travel_or_tilt_opening."""
         return (
             self.travel_calc.is_traveling()
             and self.travel_calc.travel_direction == TravelStatus.DIRECTION_DOWN
@@ -379,11 +434,15 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         command's direction is honoured (the queued travel direction, not the
         tilt pre-step's own motion, which may be the opposite way). Shared-motor
         tilt (inline/sequential) has no separate motor — its tilt phase IS the
-        travel motor running — so the cover-level property is retained there to
+        travel motor running — so the cover-level motion is retained there to
         keep settle-before-reverse.
+
+        Uses _travel_or_tilt_opening, not the is_opening property, so a force
+        move's direction override (which is_opening reports for state) never
+        turns an in-motion/reversal decision here into a false "already moving".
         """
         if not self._has_tilt_motor():
-            return self.is_opening
+            return self._travel_or_tilt_opening()
         if self.travel_calc.is_opening():
             return True
         if self._pending_travel_target is not None:
@@ -393,7 +452,7 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
     def _travel_axis_closing(self) -> bool:
         """Travel-axis counterpart of :meth:`_travel_axis_opening`."""
         if not self._has_tilt_motor():
-            return self.is_closing
+            return self._travel_or_tilt_closing()
         if self.travel_calc.is_closing():
             return True
         if self._pending_travel_target is not None:
@@ -593,38 +652,55 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
         shortcuts, both of which would otherwise skip or shorten the drive
         based on a tracked position this call is explicitly not trusting.
 
-        The reported position is held at 1% and the cover reports not-yet-closed
-        for the whole operation, snapping to 0/closed only once the drive
-        (including its endpoint tail) actually completes — see force_open. The
-        force target is set *after* delegating so async_close_cover's own
-        position/reversal logic runs unheld; the hold then engages for the drive
-        the auto-updater is about to animate. Delegates to the close *impl*, not
-        the public close_cover, so the always-force-close routing that calls
-        here can't recurse back into force_close.
+        The reported position animates from the current position down to 1% (not
+        jumping to the assumed-100 seed the full-time drive uses — see
+        _apply_force_hold) and the cover reports closing/not-yet-closed for the
+        whole operation, snapping to 0/closed only once the drive (including its
+        endpoint tail) actually completes — see force_open. The start position is
+        captured before clearing the tracker, then the hold is engaged *before*
+        delegating (guarded by _force_setup) so the impl's own state write —
+        which happens with the tracker at the assumed-100 seed — already reports
+        the remapped position instead of flashing 100%. The impl's in-motion /
+        reversal checks are unaffected: they key off the force-independent
+        _travel_or_tilt_* helpers. Delegates to the close *impl*, not the public
+        close_cover, so the always-force-close routing can't recurse here.
         """
+        self._force_start_pos = self.current_cover_position
         self.travel_calc.clear_position()
-        await self._async_close_cover_impl()
         self._force_target = 0
+        self._force_setup = True
+        try:
+            await self._async_close_cover_impl()
+        finally:
+            self._force_setup = False
         self.async_write_ha_state()
 
     async def force_open(self, **kwargs) -> None:
         """Drive to fully open for the full configured travel time,
         ignoring the tracked position entirely. See force_close.
 
-        While the drive runs, the reported position is held one step short of
-        the endpoint (99%) — through the travel and its endpoint tail — and
+        While the drive runs, the reported position animates from the current
+        position up to 99% (not jumping to the assumed-0 seed — see
+        _apply_force_hold) — through the travel and its endpoint tail — and
         snaps to 100% only when the operation actually completes, so an
         automation keyed on "fully open" fires when the guaranteed drive is
         truly done rather than when the travel timer first elapses. A plain
         open_cover is unchanged (it still reports 100% as soon as the timer
         elapses); the hold is a force-move-only behaviour, kept distinct from
-        the endpoint run-on (which is invisible on ordinary moves). Delegates to
-        the open *impl* so the always-force-open routing can't recurse — see
-        force_close.
+        the endpoint run-on (which is invisible on ordinary moves). The hold is
+        engaged *before* delegating (guarded by _force_setup) so the impl's own
+        state write doesn't flash the assumed-0 seed — see force_close.
+        Delegates to the open *impl* so the always-force-open routing can't
+        recurse.
         """
+        self._force_start_pos = self.current_cover_position
         self.travel_calc.clear_position()
-        await self._async_open_cover_impl()
         self._force_target = 100
+        self._force_setup = True
+        try:
+            await self._async_open_cover_impl()
+        finally:
+            self._force_setup = False
         self.async_write_ha_state()
 
     def _finish_force_if_active(self) -> None:
@@ -641,16 +717,46 @@ class CoverTimeBased(CalibrationMixin, CoverEntity, RestoreEntity):
             return
         self._log("_finish_force_if_active :: force move complete, releasing hold")
         self._force_target = None
+        self._force_start_pos = None
         self.async_write_ha_state()
 
     def _clear_force_hold(self) -> None:
         """Drop any active force hold because a new top-level command is taking
         over — a plain open/close/stop/set_position supersedes an in-flight
         force move, so its reported position should follow the new move rather
-        than stay held. force_open/force_close set _force_target *after*
-        delegating to their normal path, so this never clears their own hold.
-        See _finish_force_if_active."""
+        than stay held.
+
+        Snap the tracker to the position we were *reporting* (the remapped
+        physical estimate) before releasing the hold. The superseding command
+        sizes its next move off ``travel_calc.current_position()``, but during a
+        force move that raw tracker holds the assumed-opposite-endpoint seed the
+        full-time drive runs from — not the real position — so without this a
+        set-position issued while a force_open sits at 99% would compute its move
+        (direction and distance) from the seed and go the wrong way / wrong
+        distance. force_open/force_close clear the tracker *before* their own
+        impl calls this, so ``current_cover_position`` reads None on setup and
+        there is nothing to snap (their own start capture handles that path).
+        See _finish_force_if_active.
+        """
+        if self._force_setup:
+            # force_open/force_close is seeding its own drive through the impl;
+            # the hold it just set must survive the impl's own _clear_force_hold.
+            return
+        if self._force_target is None:
+            self._force_start_pos = None
+            return
+        reported = self.current_cover_position
         self._force_target = None
+        self._force_start_pos = None
+        if reported is not None:
+            self.travel_calc.stop_at(reported)
+        # A force move mid-drive left the auto-updater running. With the tracker
+        # now snapped to a stopped (position-reached) state, a stray tick would
+        # fire auto_stop_if_necessary in the middle of the superseding command;
+        # stop it here (idempotent — already stopped once a force move has
+        # reached its endpoint tail). The superseding move restarts it via
+        # _begin_movement.
+        self.stop_auto_updater()
 
     def _settled_at_endpoint(self, endpoint: int) -> bool:
         """Return True when the tracker is stopped exactly at ``endpoint`` (0 or
